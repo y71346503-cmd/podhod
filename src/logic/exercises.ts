@@ -274,18 +274,6 @@ export const GYM: Record<GymId, GymExercise> = {
 export const GYM_A: ExId[] = ['g_bench', 'g_pulldown', 'g_goblet', 'g_lateral', 'core'];
 export const GYM_B: ExId[] = ['g_seated_press', 'g_row', 'g_rdl', 'push', 'g_curl'];
 
-export const WARMUP = {
-  name: 'Разминка 5 минут',
-  scheme: 'warmup' as SchemeId,
-  items: [
-    'Шаги на месте — 1 минута',
-    'Круги руками вперёд и назад — 1 минута',
-    'Наклоны и повороты корпуса — 1 минута',
-    '10 приседаний без веса',
-    '10 отжиманий от стены',
-  ],
-};
-
 export const isHome = (id: ExId): id is HomeCode => (HOME_CODES as string[]).includes(id);
 export const isGym = (id: ExId): id is GymId => id in GYM;
 
@@ -301,6 +289,11 @@ export function stepDef(code: HomeCode, step: number): StepDef {
 }
 
 /** Название упражнения для экрана. */
+/** Какая анимация у упражнения на этой ступени. */
+export function exScheme(id: ExId, step = 1): SchemeId {
+  return isGym(id) ? GYM[id].scheme : stepDef(id, step).scheme;
+}
+
 export function exName(id: ExId, step?: number): string {
   if (isGym(id)) return GYM[id].name;
   return stepDef(id, step ?? 1).name;

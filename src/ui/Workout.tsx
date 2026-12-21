@@ -1,21 +1,30 @@
-// Тренировка по шагам: одно упражнение на экране, «Сделал», повторы и ощущение, отдых 90 секунд.
+// Тренировка по шагам: разминка по движениям, одно упражнение на экране, отдых с кругом,
+// голос тренера, итоги и заминка.
+import { useLiveQuery } from 'dexie-react-hooks';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { db, setActive, type ActiveSession } from '../db/db';
+import { db, setActive, updateSettings, type ActiveSession } from '../db/db';
 import type { YMD } from '../logic/dates';
-import { GYM, WARMUP, exArea, exName, isGym, isHome, stepDef, type ExId, type SchemeId } from '../logic/exercises';
+import { exArea, exName, exScheme, GYM, isGym, isHome, stepDef, type ExId } from '../logic/exercises';
 import { REPS_MAX, REPS_MIN, REST_SEC, type DayPlan, type Feel, type WorkoutLog } from '../logic/program';
+import { plural, REPS, SECS_ACC, SETS, sayTarget, summarize } from '../logic/summary';
+import { COOL_MOVES, movesMinutes, WARM_MOVES } from '../logic/technique';
 import { elapsedSec, extend, formatClock, remainingMs } from '../logic/timer';
-import { beep, keepAwake, letSleep, unlockAudio, useNow } from './device';
+import { Athlete } from './Athlete';
+import { beep, keepAwake, letSleep, setVoice, speak, unlockAudio, unlockVoice, useNow } from './device';
+import { ExerciseSheet } from './ExerciseSheet';
 import { Icon, NumberInput, Sheet, Stepper } from './kit';
-import { Scheme } from './Scheme';
 
 export const PAIN_TEXT = 'Острая боль, головокружение или боль в груди: остановись и скажи взрослому или врачу.';
+const EXERCISES: [string, string, string] = ['упражнение', 'упражнения', 'упражнений'];
+const COUNTDOWN_MS = 3000;
 
-/** Вызывается прямо из нажатия «Начать»: разблокирует звук и не даёт экрану гаснуть. */
+/** Вызывается прямо из нажатия «Начать»: разблокирует звук и голос и не даёт экрану гаснуть. */
 export function startSession(plan: DayPlan, date: YMD) {
   unlockAudio();
+  unlockVoice();
   void keepAwake();
   const now = Date.now();
+  const first = WARM_MOVES[0];
   const s: ActiveSession = {
     date,
     startedAt: now,
@@ -24,20 +33,38 @@ export function startSession(plan: DayPlan, date: YMD) {
     idx: plan.warmup ? -1 : 0,
     setNo: 0,
     phase: plan.warmup ? 'warmup' : 'set',
-    warmEnd: plan.warmup ? now + 5 * 60_000 : undefined,
+    moveIdx: plan.warmup ? 0 : undefined,
+    warmEnd: plan.warmup && first.sec ? now + first.sec * 1000 : undefined,
     entries: [],
     skipped: [],
   };
   return setActive(s);
 }
 
-/** Сохранить сделанное и закрыть. Пустую тренировку не сохраняем. */
-export async function finishSession(s: ActiveSession): Promise<boolean> {
+function workoutLog(s: ActiveSession, endedAt: number): WorkoutLog | null {
   const entries = s.entries.filter((e) => e.sets.length);
+  if (!entries.length) return null;
+  const w: WorkoutLog = {
+    date: s.date,
+    ts: endedAt,
+    version: s.version,
+    entries,
+    source: 'app',
+    min: Math.max(1, Math.round((endedAt - s.startedAt) / 60_000)),
+  };
+  if (s.plan.gym) w.gym = s.plan.gym;
+  return w;
+}
+
+/** Сохранить сделанное (если ещё не сохранено) и закрыть. Пустую тренировку не сохраняем. */
+export async function finishSession(s: ActiveSession): Promise<boolean> {
   letSleep();
-  if (entries.length) {
-    const w: WorkoutLog = { date: s.date, ts: Date.now(), version: s.version, entries, source: 'app' };
-    if (s.plan.gym) w.gym = s.plan.gym;
+  if (s.endedAt) {
+    await setActive(null);
+    return true;
+  }
+  const w = workoutLog(s, Date.now());
+  if (w) {
     await db.transaction('rw', db.workouts, db.meta, async () => {
       await db.workouts.add(w);
       await setActive(null);
@@ -54,23 +81,41 @@ const FEELS: { v: Feel; label: string }[] = [
   { v: 'hard', label: 'Тяжело' },
 ];
 
-function schemeOf(ex: ExId, step: number): SchemeId {
-  return isGym(ex) ? GYM[ex].scheme : stepDef(ex, step).scheme;
-}
 function cuesOf(ex: ExId, step: number): string[] {
   return isGym(ex) ? GYM[ex].cues : stepDef(ex, step).cues;
+}
+
+function Ring({ frac, size, children }: { frac: number; size: number; children: ReactNode }) {
+  const r = 46;
+  const c = 2 * Math.PI * r;
+  const f = Math.min(1, Math.max(0, frac));
+  return (
+    <div className="ring" style={{ width: size, height: size }}>
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <circle className="ring-bg" cx={50} cy={50} r={r} />
+        <circle className="ring-fg" cx={50} cy={50} r={r} strokeDasharray={c} strokeDashoffset={c * (1 - f)} transform="rotate(-90 50 50)" />
+      </svg>
+      <div className="ring-in">{children}</div>
+    </div>
+  );
 }
 
 export function Workout({ session }: { session: ActiveSession }) {
   const [s, setS] = useState<ActiveSession>(session);
   const [confirmExit, setConfirmExit] = useState(false);
   const [painFor, setPainFor] = useState<ExId | null>(null);
+  const [info, setInfo] = useState<{ ex: ExId; step: number } | null>(null);
   const now = useNow(250);
   const beeped = useRef<number | null>(null);
+  const spoken = useRef(new Set<string>());
+  const settings = useLiveQuery(() => db.settings.get('me'));
+  const history = useLiveQuery(() => db.workouts.toArray(), []);
+  const voiceOn = settings?.voice !== false;
 
   useEffect(() => {
     void keepAwake();
   }, []);
+  useEffect(() => setVoice(voiceOn), [voiceOn]);
 
   const save = (next: ActiveSession) => {
     setS(next);
@@ -78,42 +123,100 @@ export function Workout({ session }: { session: ActiveSession }) {
   };
 
   const items = s.plan.items;
-  const item = s.idx >= 0 ? items[s.idx] : null;
+  const item = s.idx >= 0 && s.idx < items.length ? items[s.idx] : null;
+  const moves = s.phase === 'cool' ? COOL_MOVES : WARM_MOVES;
+  const move = s.phase === 'warmup' || s.phase === 'cool' ? moves[Math.min(s.moveIdx ?? 0, moves.length - 1)] : null;
 
-  // Сигнал: конец отдыха, конец разминки, планка дотянута до цели.
+  // Таймеры считаются от времени окончания — после сна телефона остаток верный.
   const restLeft = s.phase === 'rest' && s.restEnd ? remainingMs(s.restEnd, now) : null;
-  const warmLeft = s.phase === 'warmup' && s.warmEnd ? remainingMs(s.warmEnd, now) : null;
+  const moveLeft = move && s.warmEnd ? remainingMs(s.warmEnd, now) : null;
+  const countdown = s.phase === 'hold' && s.holdStart && now < s.holdStart ? Math.ceil((s.holdStart - now) / 1000) : 0;
   const held = s.phase === 'hold' && s.holdStart ? elapsedSec(s.holdStart, now) : 0;
-  const holdReached = s.phase === 'hold' && !!item && held >= item.target;
+  const holdReached = s.phase === 'hold' && !!item && !countdown && held >= item.target;
   const signal = restLeft === 0 || holdReached;
 
   useEffect(() => {
-    const key =
-      restLeft === 0 ? s.restEnd : warmLeft === 0 ? s.warmEnd : holdReached ? s.holdStart : null;
+    const key = restLeft === 0 ? s.restEnd : moveLeft === 0 ? s.warmEnd : holdReached ? s.holdStart : null;
     if (key != null && beeped.current !== key) {
       beeped.current = key;
       beep();
     }
-  }, [restLeft, warmLeft, holdReached, s.restEnd, s.warmEnd, s.holdStart]);
+  }, [restLeft, moveLeft, holdReached, s.restEnd, s.warmEnd, s.holdStart]);
 
-  const goSet = (patch: Partial<ActiveSession> = {}) =>
-    save({ ...s, phase: 'set', restEnd: undefined, holdStart: undefined, ...patch });
+  // Движение разминки по таймеру закончилось — следующее.
+  useEffect(() => {
+    if (moveLeft === 0) nextMove();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moveLeft]);
 
-  async function end(next: ActiveSession) {
-    await finishSession(next);
+  // Голос: каждая фраза один раз.
+  useEffect(() => {
+    const once = (key: string, text: string) => {
+      if (spoken.current.has(key)) return;
+      spoken.current.add(key);
+      speak(text);
+    };
+    if (move) {
+      once(`mv-${s.phase}-${s.moveIdx ?? 0}`, `${move.name}. ${move.sec ? `${move.sec} ${plural(move.sec, SECS_ACC)}` : `${move.reps} раз`}.`);
+    } else if (s.phase === 'set' && item) {
+      once(`set-${s.idx}-${s.setNo}`, sayTarget(exName(item.ex, item.step), item.target, item.hold, item.sets, s.setNo));
+    } else if (s.phase === 'hold' && item && s.holdStart) {
+      if (countdown) once(`ready-${s.holdStart}`, 'Приготовься. Три. Два. Один.');
+      else if (holdReached) once(`time-${s.holdStart}`, 'Время! Можно опускаться.');
+      else if (item.target >= 20 && held >= Math.floor(item.target / 2)) once(`half-${s.holdStart}`, 'Половина.');
+      else once(`go-${s.holdStart}`, 'Старт!');
+    } else if (s.phase === 'rest' && item && restLeft != null) {
+      if (restLeft === 0) once(`go-${s.restEnd}`, 'Поехали!');
+      else if (restLeft <= 10_000) once(`ten-${s.restEnd}`, 'Ещё десять секунд.');
+      else once(`rest-${s.idx}-${s.setNo}`, s.setNo === 0 ? `Отдых. Дальше: ${exName(item.ex, item.step)}.` : 'Отдых.');
+    } else if (s.phase === 'done' && s.endedAt) {
+      once(`done-${s.endedAt}`, s.coolDone ? 'Заминка готова. До следующей тренировки!' : 'Тренировка готова. Отличная работа!');
+    }
+  }, [s.phase, s.idx, s.setNo, s.moveIdx, s.holdStart, s.restEnd, s.endedAt, s.coolDone, move, item, countdown, holdReached, held, restLeft]);
+
+  function goSet(base: ActiveSession = s) {
+    save({ ...base, phase: 'set', moveIdx: undefined, warmEnd: undefined, restEnd: undefined, holdStart: undefined });
+  }
+
+  function nextMove(base: ActiveSession = s) {
+    if (base.phase !== 'warmup' && base.phase !== 'cool') return;
+    const list = base.phase === 'cool' ? COOL_MOVES : WARM_MOVES;
+    const i = (base.moveIdx ?? 0) + 1;
+    if (i >= list.length) {
+      if (base.phase === 'cool') save({ ...base, phase: 'done', moveIdx: undefined, warmEnd: undefined, coolDone: true });
+      else goSet({ ...base, idx: 0, setNo: 0 });
+      return;
+    }
+    const mv = list[i];
+    save({ ...base, moveIdx: i, warmEnd: mv.sec ? Date.now() + mv.sec * 1000 : undefined });
+  }
+
+  /** Конец: сохранить и показать итоги. Пустую — просто закрыть. */
+  async function complete(base: ActiveSession) {
+    const endedAt = Date.now();
+    const w = workoutLog(base, endedAt);
+    if (!w) {
+      await finishSession(base);
+      return;
+    }
+    const next: ActiveSession = { ...base, phase: 'done', endedAt, restEnd: undefined, holdStart: undefined, moveIdx: undefined, warmEnd: undefined };
+    await db.transaction('rw', db.workouts, db.meta, async () => {
+      await db.workouts.add(w);
+      await setActive(next);
+    });
+    setS(next);
+    setConfirmExit(false);
+  }
+
+  function startRest(base: ActiveSession, patch: Partial<ActiveSession>) {
+    save({ ...base, ...patch, phase: 'rest', restEnd: Date.now() + REST_SEC * 1000, restTotal: REST_SEC * 1000, holdStart: undefined });
   }
 
   function nextExercise(base: ActiveSession, withRest: boolean) {
     const idx = base.idx + 1;
-    if (idx >= items.length) return void end(base);
-    save({
-      ...base,
-      idx,
-      setNo: 0,
-      phase: withRest ? 'rest' : 'set',
-      restEnd: withRest ? Date.now() + REST_SEC * 1000 : undefined,
-      holdStart: undefined,
-    });
+    if (idx >= items.length) return void complete(base);
+    if (withRest) startRest(base, { idx, setNo: 0 });
+    else save({ ...base, idx, setNo: 0, phase: 'set', restEnd: undefined, holdStart: undefined });
   }
 
   function logSet(feel: Feel) {
@@ -128,11 +231,8 @@ export function Workout({ session }: { session: ActiveSession }) {
     }
     e.sets.push({ reps, feel, ...(isGym(item.ex) && s.draftKg != null ? { kg: s.draftKg } : {}) });
     const base = { ...s, entries, draftReps: undefined };
-    if (s.setNo + 1 < item.sets) {
-      save({ ...base, setNo: s.setNo + 1, phase: 'rest', restEnd: Date.now() + REST_SEC * 1000 });
-    } else {
-      nextExercise(base, true);
-    }
+    if (s.setNo + 1 < item.sets) startRest(base, { setNo: s.setNo + 1 });
+    else nextExercise(base, true);
   }
 
   async function confirmPain(ex: ExId) {
@@ -141,8 +241,13 @@ export function Workout({ session }: { session: ActiveSession }) {
     nextExercise({ ...s, skipped: [...s.skipped, ex] }, false);
   }
 
+  async function close() {
+    await finishSession(s);
+  }
+
   const logged = s.entries.some((e) => e.sets.length);
-  const dots = (
+  const inMain = s.phase !== 'done' && s.phase !== 'cool';
+  const dots = inMain && (
     <div className="progress-dots" aria-hidden="true">
       {items.map((it, i) => (
         <i key={it.ex} className={i < s.idx ? 'on' : i === s.idx ? 'cur' : ''} />
@@ -152,68 +257,136 @@ export function Workout({ session }: { session: ActiveSession }) {
 
   const header = (
     <div className="row between">
-      <button className="icon-btn" onClick={() => setConfirmExit(true)} aria-label="Закончить тренировку">
+      <button
+        className="icon-btn"
+        onClick={() => (s.phase === 'done' ? void close() : s.phase === 'cool' ? save({ ...s, phase: 'done', moveIdx: undefined, warmEnd: undefined }) : setConfirmExit(true))}
+        aria-label={s.phase === 'done' ? 'Закрыть' : 'Закончить тренировку'}
+      >
         <Icon name="close" />
       </button>
-      {dots}
-      <span className="small num" style={{ minWidth: 44, textAlign: 'right' }}>
-        {s.idx >= 0 ? `${Math.min(s.idx + 1, items.length)}/${items.length}` : ''}
-      </span>
+      {dots || <span />}
+      <div className="row" style={{ gap: 0 }}>
+        {inMain && s.idx >= 0 && (
+          <span className="small num" style={{ minWidth: 30, textAlign: 'right' }}>
+            {Math.min(s.idx + 1, items.length)}/{items.length}
+          </span>
+        )}
+        <button
+          className="icon-btn"
+          onClick={() => void updateSettings({ voice: !voiceOn })}
+          aria-label={voiceOn ? 'Выключить голос' : 'Включить голос'}
+          aria-pressed={voiceOn}
+        >
+          <Icon name={voiceOn ? 'sound' : 'mute'} />
+        </button>
+      </div>
     </div>
   );
 
   let body: ReactNode = null;
 
-  if (s.phase === 'warmup') {
+  if (move) {
+    const i = Math.min(s.moveIdx ?? 0, moves.length - 1);
+    const total = (move.sec ?? 1) * 1000;
+    const cool = s.phase === 'cool';
     body = (
       <>
-        <h1 className="ex-title">{WARMUP.name}</h1>
-        <Scheme id="warmup" />
-        <ul className="cues">
-          {WARMUP.items.map((t) => (
-            <li key={t}>{t}</li>
-          ))}
-        </ul>
-        <p className="big-num num center">{formatClock(warmLeft ?? 0)}</p>
+        <p className="small center" style={{ marginTop: 4 }}>
+          {cool ? 'Заминка' : 'Разминка'} · <span className="num">{i + 1} из {moves.length}</span>
+        </p>
+        <h1 className="ex-title center">{move.name}</h1>
+        <Athlete id={move.anim} label={move.name} />
+        <p className="sub center">{move.hint}</p>
+        {move.sec ? (
+          <div className="center-row">
+            <Ring frac={(moveLeft ?? 0) / total} size={150}>
+              <span className="ring-num num">{formatClock(moveLeft ?? 0)}</span>
+            </Ring>
+          </div>
+        ) : (
+          <p className="big-num num center">{move.reps} раз</p>
+        )}
         <div className="bottom-actions">
-          <button className="btn primary big block" onClick={() => goSet({ idx: 0, setNo: 0 })}>
-            Разминка готова
+          <button className={`btn ${move.sec ? '' : 'primary big '}block`} onClick={() => nextMove()}>
+            {move.sec ? 'Дальше' : 'Сделал'}
+          </button>
+          <button
+            className="btn quiet"
+            onClick={() => (cool ? save({ ...s, phase: 'done', moveIdx: undefined, warmEnd: undefined, coolDone: true }) : goSet({ ...s, idx: 0, setNo: 0 }))}
+          >
+            {cool ? 'Закончить заминку' : 'Пропустить разминку'}
           </button>
         </div>
       </>
     );
   } else if (s.phase === 'rest' && item) {
-    const nextLabel =
-      s.setNo === 0 ? `Дальше: ${exName(item.ex, item.step)}` : `Дальше: подход ${s.setNo + 1} из ${item.sets}`;
+    const total = s.restTotal ?? REST_SEC * 1000;
+    const newEx = s.setNo === 0;
     body = (
       <>
-        <p className="sub center" style={{ marginTop: 24 }}>{restLeft === 0 ? 'Отдых окончен' : 'Отдых'}</p>
-        <p className="huge num">{formatClock(restLeft ?? 0)}</p>
-        <p className="center" style={{ fontWeight: 600 }}>{nextLabel}</p>
-        <div className="bottom-actions">
-          {restLeft === 0 ? (
-            <button className="btn primary big block" onClick={() => goSet()}>Поехали</button>
-          ) : (
-            <>
-              <div className="row">
-                <button className="btn grow" onClick={() => save({ ...s, restEnd: extend(s.restEnd ?? Date.now(), Date.now(), 30_000) })}>
-                  +30 секунд
-                </button>
-                <button className="btn grow" onClick={() => goSet()}>Пропустить</button>
-              </div>
-            </>
-          )}
+        <p className="sub center" style={{ marginTop: 8 }}>{restLeft === 0 ? 'Отдых окончен' : 'Отдых'}</p>
+        <div className="center-row">
+          <Ring frac={(restLeft ?? 0) / total} size={210}>
+            <span className="ring-num big num">{formatClock(restLeft ?? 0)}</span>
+          </Ring>
         </div>
+        {restLeft !== 0 && (
+          <div className="row" style={{ justifyContent: 'center' }}>
+            <button
+              className="btn"
+              onClick={() => {
+                const end = extend(s.restEnd ?? Date.now(), Date.now(), 30_000);
+                save({ ...s, restEnd: end, restTotal: total + (end - (s.restEnd ?? Date.now())) });
+              }}
+            >
+              +30 секунд
+            </button>
+            <button className="btn" onClick={() => goSet()}>Пропустить</button>
+          </div>
+        )}
+        <button className="card next-card plain" onClick={() => setInfo({ ex: item.ex, step: item.step })}>
+          <span className="small">Дальше</span>
+          <span className="row" style={{ gap: 12, alignItems: 'center' }}>
+            <Athlete id={exScheme(item.ex, item.step)} className="next-anim" label={exName(item.ex, item.step)} />
+            <span className="stack" style={{ gap: 2, textAlign: 'left' }}>
+              <strong>{exName(item.ex, item.step)}</strong>
+              <span className="small num">
+                {newEx
+                  ? `${item.sets} ${plural(item.sets, SETS)} × ${item.target}${item.hold ? ' с' : ''}`
+                  : `Подход ${s.setNo + 1} из ${item.sets} · ${item.target}${item.hold ? ' с' : ` ${plural(item.target, REPS)}`}`}
+              </span>
+            </span>
+          </span>
+        </button>
+        {restLeft === 0 && (
+          <div className="bottom-actions">
+            <button className="btn primary big block" onClick={() => goSet()}>Поехали</button>
+          </div>
+        )}
       </>
     );
   } else if (s.phase === 'hold' && item) {
+    const name = exName(item.ex, item.step);
     body = (
       <>
-        <p className="sub center" style={{ marginTop: 16 }}>{exName(item.ex, item.step)}</p>
-        <p className="huge num">{held}</p>
-        <p className="center" style={{ fontWeight: 600, fontSize: 20 }}>
-          {holdReached ? 'Есть! Можно опускаться' : `из ${item.target} секунд`}
-        </p>
+        <h1 className="ex-title center" style={{ fontSize: 24 }}>{name}</h1>
+        <Athlete id={exScheme(item.ex, item.step)} className="compact" label={name} />
+        <div className="center-row">
+          <Ring frac={countdown ? (COUNTDOWN_MS / 1000 - countdown + 1) / (COUNTDOWN_MS / 1000) : held / item.target} size={180}>
+            {countdown ? (
+              <>
+                <span className="ring-num big num">{countdown}</span>
+                <span className="small">приготовься</span>
+              </>
+            ) : (
+              <>
+                <span className="ring-num big num">{held}</span>
+                <span className="small num">из {item.target} секунд</span>
+              </>
+            )}
+          </Ring>
+        </div>
+        <p className="center" style={{ fontWeight: 650, fontSize: 19, minHeight: 27 }}>{holdReached ? 'Есть! Можно опускаться' : ''}</p>
         <div className="bottom-actions">
           <button className="btn primary big block" onClick={() => save({ ...s, phase: 'log', draftReps: held, holdStart: undefined })}>
             Стоп
@@ -257,8 +430,65 @@ export function Workout({ session }: { session: ActiveSession }) {
         </div>
       </>
     );
+  } else if (s.phase === 'done' && s.endedAt) {
+    const sum = summarize(s.entries, s.startedAt, s.endedAt, history ?? []);
+    body = (
+      <>
+        <div className="done-head">
+          <span className="done-mark" aria-hidden="true">
+            <Icon name="check" size={34} />
+          </span>
+          <h1 className="ex-title">{s.coolDone ? 'Всё, отдыхай' : 'Тренировка готова'}</h1>
+          <p className="sub">День засчитан. Мышцы растут на отдыхе.</p>
+        </div>
+        <div className="stats">
+          <div>
+            <b className="num">{sum.minutes}</b>
+            <span>мин</span>
+          </div>
+          <div>
+            <b className="num">{sum.exercises}</b>
+            <span>{plural(sum.exercises, EXERCISES)}</span>
+          </div>
+          <div>
+            <b className="num">{sum.sets}</b>
+            <span>{plural(sum.sets, SETS)}</span>
+          </div>
+          <div>
+            <b className="num">{sum.reps || sum.holdSec}</b>
+            <span>{sum.reps ? plural(sum.reps, REPS) : 'секунд'}</span>
+          </div>
+        </div>
+        <div className="card tight">
+          {sum.lines.map((l) => (
+            <div key={l.ex} className="sum-line">
+              <span className="grow stack" style={{ gap: 2 }}>
+                <span className="title">{l.name}</span>
+                <span className="small num">
+                  {l.values.join(', ')}
+                  {l.hold ? ' с' : ''}
+                </span>
+              </span>
+              {l.vs && <span className="vs">{l.vs}</span>}
+            </div>
+          ))}
+        </div>
+        <div className="bottom-actions">
+          <button className="btn primary big block" onClick={() => void close()}>Готово</button>
+          {!s.coolDone && (
+            <button
+              className="btn block"
+              onClick={() => save({ ...s, phase: 'cool', moveIdx: 0, warmEnd: Date.now() + (COOL_MOVES[0].sec ?? 30) * 1000 })}
+            >
+              Заминка {movesMinutes(COOL_MOVES)} {plural(movesMinutes(COOL_MOVES), ['минута', 'минуты', 'минут'])}
+            </button>
+          )}
+        </div>
+      </>
+    );
   } else if (item) {
     const isNewStep = item.changed === 'step' && isHome(item.ex);
+    const name = exName(item.ex, item.step);
     body = (
       <>
         <div className="row between">
@@ -267,13 +497,22 @@ export function Workout({ session }: { session: ActiveSession }) {
             Подход {s.setNo + 1} из {item.sets}
           </span>
         </div>
-        <h1 className="ex-title">{exName(item.ex, item.step)}</h1>
-        <Scheme id={schemeOf(item.ex, item.step)} />
-        <ul className="cues">
-          {cuesOf(item.ex, item.step).map((c) => (
-            <li key={c}>{c}</li>
-          ))}
-        </ul>
+        <div className="row between" style={{ alignItems: 'flex-start' }}>
+          <h1 className="ex-title">{name}</h1>
+          <button className="icon-btn" onClick={() => setInfo({ ex: item.ex, step: item.step })} aria-label="Как делать">
+            <Icon name="info" />
+          </button>
+        </div>
+        <button className="plain anim-btn" onClick={() => setInfo({ ex: item.ex, step: item.step })} aria-label="Подробнее о технике">
+          <Athlete id={exScheme(item.ex, item.step)} label={name} />
+        </button>
+        {cuesOf(item.ex, item.step).length > 0 && (
+          <ul className="cues">
+            {cuesOf(item.ex, item.step).map((c) => (
+              <li key={c}>{c}</li>
+            ))}
+          </ul>
+        )}
         {s.plan.firstGym && s.idx === 0 && s.setNo === 0 && (
           <p className="note"><strong>Первый раз в зале:</strong> попроси тренера показать технику.</p>
         )}
@@ -295,7 +534,7 @@ export function Workout({ session }: { session: ActiveSession }) {
         </div>
         <div className="bottom-actions">
           {item.hold ? (
-            <button className="btn primary big block" onClick={() => save({ ...s, phase: 'hold', holdStart: Date.now() })}>
+            <button className="btn primary big block" onClick={() => save({ ...s, phase: 'hold', holdStart: Date.now() + COUNTDOWN_MS })}>
               Старт
             </button>
           ) : (
@@ -322,10 +561,12 @@ export function Workout({ session }: { session: ActiveSession }) {
         {body}
       </div>
 
+      {info && <ExerciseSheet ex={info.ex} step={isHome(info.ex) ? info.step : undefined} onClose={() => setInfo(null)} />}
+
       {confirmExit && (
         <Sheet title="Закончить тренировку?" onClose={() => setConfirmExit(false)}>
           <p>{logged ? 'Сделанное сохранится, день засчитается.' : 'Пока ничего не записано — тренировка не сохранится.'}</p>
-          <button className="btn block" onClick={() => void end(s)}>
+          <button className="btn block" onClick={() => void (logged ? complete(s) : close())}>
             {logged ? 'Закончить и сохранить' : 'Выйти'}
           </button>
           <button className="btn primary block" onClick={() => setConfirmExit(false)}>Продолжить</button>

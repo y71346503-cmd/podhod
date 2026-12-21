@@ -19,6 +19,7 @@ import {
 } from '../logic/program';
 import { buildReport, VERSION_RU, type Measure } from '../logic/report';
 import { BackupNag } from './Backup';
+import { MonthCard } from './MonthCard';
 import type { AppData } from './data';
 import { profileOf } from './data';
 import { copyText, Icon, NumberInput, Seg, Sheet, useToast } from './kit';
@@ -99,6 +100,8 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
       </div>
 
       <BackupNag settings={settings} today={today} />
+
+      <MonthCard workouts={data.workouts} walks={data.walks} today={today} />
 
       <div className="card">
         <div className="row between">

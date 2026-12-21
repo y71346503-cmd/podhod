@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react';
 import { db, updateSettings, type Settings } from '../db/db';
 import { formatDay, formatShort, WEEKDAYS_FULL, type LocalNow } from '../logic/dates';
-import { exArea, exName, HOME, isHome } from '../logic/exercises';
+import { exArea, exName, exScheme, HOME, isHome, type ExId } from '../logic/exercises';
 import { GYM_INFO } from '../logic/places';
 import {
   buildPlan,
@@ -16,6 +16,8 @@ import {
 import { VERSION_RU } from '../logic/report';
 import type { AppData } from './data';
 import { isSick, profileOf } from './data';
+import { Athlete } from './Athlete';
+import { ExerciseSheet } from './ExerciseSheet';
 import { Icon, useToast } from './kit';
 import { TextLog } from './TextLog';
 import { startSession } from './Workout';
@@ -72,6 +74,7 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
   const [energy, setEnergy] = useState<Version | null>(null);
   const [makeUp, setMakeUp] = useState(false);
   const [textOpen, setTextOpen] = useState(false);
+  const [info, setInfo] = useState<{ ex: ExId; step: number } | null>(null);
 
   const plan = useMemo(
     () =>
@@ -208,13 +211,16 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
                   </div>
                 )}
                 {plan.items.map((it) => (
-                  <div className="list-item" key={it.ex}>
-                    <span className="badge">{exArea(it.ex)}</span>
-                    <span className="grow title">{exName(it.ex, it.step)}</span>
+                  <button className="list-item plain ex-row" key={it.ex} onClick={() => setInfo({ ex: it.ex, step: it.step })}>
+                    <Athlete id={exScheme(it.ex, it.step)} still className="thumb" />
+                    <span className="grow stack" style={{ gap: 2 }}>
+                      <span className="title">{exName(it.ex, it.step)}</span>
+                      <span className="small">{exArea(it.ex)}</span>
+                    </span>
                     <span className="small num" style={{ whiteSpace: 'nowrap' }}>
                       {it.sets} × {it.target}{it.hold ? ' с' : ''}
                     </span>
-                  </div>
+                  </button>
                 ))}
               </div>
               {plan.removed.map((r) => {
@@ -239,6 +245,7 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
       )}
 
       {textOpen && <TextLog today={today} state={state} onClose={() => setTextOpen(false)} />}
+      {info && <ExerciseSheet ex={info.ex} step={isHome(info.ex) ? info.step : undefined} onClose={() => setInfo(null)} />}
     </div>
   );
 }

@@ -898,3 +898,170 @@ a {
 .dish .btn.quiet {
   background: transparent;
 }
+
+/* ---------- Атлет ---------- */
+:root {
+  --a-skin: #e2b18c;
+  --a-skin2: #c38f6b;
+  --a-shirt: #2f6b68;
+  --a-shirt2: #24524f;
+  --a-shorts: #2b3036;
+  --a-shorts2: #1d2125;
+  --a-shoe: #f2f3f4;
+  --a-shoe2: #c9cdd1;
+  --a-sole: #7b838b;
+  --a-hair: #3a2a21;
+  --a-prop: #b9a68e;
+  --a-prop2: #9c8a73;
+  --a-iron: #4a5057;
+  --a-iron2: #8d959d;
+  --a-pad: #39414a;
+  --a-pack: #6f7d5c;
+  --a-pack2: #586447;
+  --a-mat: #c9d3cf;
+  --a-wall: rgba(0, 0, 0, 0.07);
+  --a-floor: rgba(0, 0, 0, 0.18);
+  --a-floorfill: rgba(0, 0, 0, 0.035);
+  --a-stage: #f8f7f4;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --a-shirt: #4a8c86;
+    --a-shirt2: #386c67;
+    --a-shorts: #444b54;
+    --a-shorts2: #343a41;
+    --a-shoe: #dfe2e5;
+    --a-shoe2: #aeb4ba;
+    --a-sole: #6c747c;
+    --a-prop: #8b7b66;
+    --a-prop2: #6f6252;
+    --a-iron: #79828b;
+    --a-iron2: #aab2ba;
+    --a-pad: #59626c;
+    --a-mat: #34403c;
+    --a-wall: rgba(255, 255, 255, 0.06);
+    --a-floor: rgba(255, 255, 255, 0.2);
+    --a-floorfill: rgba(255, 255, 255, 0.03);
+    --a-stage: #202421;
+  }
+}
+.athlete {
+  display: block;
+  flex: none;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  background: var(--a-stage);
+  border-radius: 16px;
+}
+.athlete .a-skin { fill: var(--a-skin); }
+.athlete .a-skin2 { fill: var(--a-skin2); }
+.athlete .a-shirt { fill: var(--a-shirt); }
+.athlete .a-shirt2 { fill: var(--a-shirt2); }
+.athlete .a-shorts { fill: var(--a-shorts); }
+.athlete .a-shorts2 { fill: var(--a-shorts2); }
+.athlete .a-shoe { fill: var(--a-shoe); }
+.athlete .a-shoe2 { fill: var(--a-shoe2); }
+.athlete .a-sole, .athlete .a-sole2 { fill: var(--a-sole); }
+.athlete .a-hair { fill: var(--a-hair); }
+.athlete .a-prop { fill: var(--a-prop); }
+.athlete .a-prop2 { fill: var(--a-prop2); }
+.athlete .a-iron { fill: var(--a-iron); }
+.athlete .a-iron2 { fill: var(--a-iron2); }
+.athlete .a-pad { fill: var(--a-pad); }
+.athlete .a-pack { fill: var(--a-pack); }
+.athlete .a-pack2 { fill: var(--a-pack2); }
+.athlete .a-mat { fill: var(--a-mat); }
+.athlete .a-wall { fill: var(--a-wall); }
+.athlete .a-floor { stroke: var(--a-floor); stroke-width: 0.6; }
+.athlete .a-floorfill { fill: var(--a-floorfill); }
+.athlete .a-shadow { fill: var(--a-floor); opacity: 0.5; }
+.athlete .a-cable { stroke: var(--a-iron); stroke-width: 0.7; }
+.athlete.thumb {
+  width: 64px;
+  flex: none;
+  border-radius: 10px;
+}
+
+/* ---------- Карточка упражнения ---------- */
+:root {
+  --mm-main: #2f6b68;
+  --mm-also: rgba(47, 107, 104, 0.42);
+  --mm-off: #dcd8cf;
+  --mm-base: #e9e6df;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --mm-main: #5fa39c;
+    --mm-also: rgba(95, 163, 156, 0.42);
+    --mm-off: #343a37;
+    --mm-base: #2a2f2c;
+  }
+}
+.muscle-map { width: 132px; flex: none; }
+.muscle-map text { font-size: 6px; fill: var(--muted); }
+.mm-main { fill: var(--mm-main); }
+.mm-also { fill: var(--mm-also); }
+.mm-off { fill: var(--mm-off); }
+.mm-base { fill: var(--mm-base); }
+.muscles { display: flex; gap: 12px; align-items: center; }
+.mm-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+.mm-dot.main { background: var(--mm-main); }
+.mm-dot.also { background: var(--mm-also); }
+.card.tight { gap: 8px; }
+.badge.quiet { background: transparent; border: 1px solid var(--line); color: var(--muted); }
+ol.how, ul.mistakes { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
+ul.mistakes li::marker { color: var(--muted); }
+.ladder { flex-direction: row; align-items: center; gap: 10px; text-align: left; }
+.ladder.sel { background: var(--surface-2); border-radius: 12px; }
+.ladder-n {
+  width: 26px; height: 26px; border-radius: 50%; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--surface-2); font-weight: 650; font-size: 14px;
+}
+.ladder.sel .ladder-n { background: var(--mm-main); color: #fff; }
+.list-item.ex-row { flex-direction: row; align-items: center; gap: 12px; text-align: left; }
+
+/* ---------- Тренировка: круг, «дальше», итоги ---------- */
+.center-row { display: flex; justify-content: center; }
+.ring { position: relative; flex: none; }
+.ring svg { width: 100%; height: 100%; display: block; }
+.ring-bg { fill: none; stroke: var(--surface-2); stroke-width: 6; }
+.ring-fg { fill: none; stroke: var(--mm-main); stroke-width: 6; stroke-linecap: round; transition: stroke-dashoffset 0.25s linear; }
+.workout.signal .ring-fg { stroke: var(--signal); }
+.ring-in { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.ring-num { font-size: 34px; font-weight: 720; line-height: 1; }
+.ring-num.big { font-size: 52px; }
+.athlete.compact { width: 78%; margin: 0 auto; }
+.athlete.next-anim { width: 108px; border-radius: 12px; }
+.next-card { flex-direction: column; align-items: stretch; gap: 6px; text-align: left; width: 100%; padding: 12px 14px; }
+.anim-btn { padding: 0; width: 100%; min-height: 0; }
+.done-head { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; margin-top: 12px; }
+.done-mark {
+  width: 64px; height: 64px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--mm-main); color: #fff;
+}
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.stats > div { background: var(--surface); border-radius: 14px; padding: 12px 4px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.stats b { font-size: 26px; font-weight: 720; line-height: 1.1; }
+.stats span { font-size: 13px; color: var(--muted); text-align: center; }
+.sum-line { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+.sum-line + .sum-line { border-top: 1px solid var(--line); padding-top: 10px; }
+.vs { font-size: 13px; font-weight: 650; color: var(--mm-main); text-align: right; max-width: 45%; }
+.card.next-card { background: var(--surface); border-radius: var(--radius); }
+
+/* ---------- Календарь месяца ---------- */
+.month { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
+.month-wd { font-size: 12px; color: var(--muted); padding-bottom: 2px; }
+.month-day {
+  position: relative; aspect-ratio: 1; display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; font-size: 15px; max-width: 42px; margin: 0 auto; width: 100%;
+}
+.month-day.on { background: var(--mm-main); color: #fff; font-weight: 650; }
+.month-day.today { box-shadow: inset 0 0 0 2px var(--text); }
+.month-day.on.today { box-shadow: inset 0 0 0 2px var(--surface), 0 0 0 2px var(--mm-main); }
+.walk-dot { position: absolute; bottom: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--a-prop2); }
+.month-day.on .walk-dot { background: #fff; }
+.legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; margin-right: 4px; }
+.legend-dot.on { background: var(--mm-main); }
+.legend-dot.walk { background: var(--a-prop2); width: 6px; height: 6px; vertical-align: 1px; }
+.icon-btn:disabled { opacity: 0.3; }

@@ -22,6 +22,8 @@ export interface Settings {
   lastBackupAt?: YMD | null;
   backupNagAfter?: YMD | null;
   sorenessShown?: boolean;
+  /** Голос тренера; по умолчанию включён */
+  voice?: boolean;
 }
 
 export interface ActiveSession {
@@ -32,10 +34,19 @@ export interface ActiveSession {
   /** -1 — разминка, дальше индекс упражнения */
   idx: number;
   setNo: number;
-  phase: 'warmup' | 'set' | 'hold' | 'log' | 'rest';
+  phase: 'warmup' | 'set' | 'hold' | 'log' | 'rest' | 'done' | 'cool';
+  /** Какое движение разминки или заминки сейчас */
+  moveIdx?: number;
+  /** Конец таймера движения разминки (старое имя поля) */
   warmEnd?: number;
   restEnd?: number;
+  /** Сколько длится текущий отдых — для круга */
+  restTotal?: number;
+  /** Начало удержания; первые 3 секунды — отсчёт */
   holdStart?: number;
+  /** Тренировка закончена и сохранена */
+  endedAt?: number;
+  coolDone?: boolean;
   entries: EntryLog[];
   skipped: ExId[];
   draftReps?: number;

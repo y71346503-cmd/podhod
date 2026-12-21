@@ -44,6 +44,8 @@ export interface WorkoutLog {
   entries: EntryLog[];
   note?: string;
   source?: 'app' | 'text';
+  /** Сколько минут длилась (только из приложения) */
+  min?: number;
 }
 
 export interface PlanChange {

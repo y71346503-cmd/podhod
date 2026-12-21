@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest';
+import type { WorkoutLog } from './program';
+import { monthGrid, plural, REPS, sayTarget, shiftMonth, summarize, totals } from './summary';
+
+const w = (ts: number, entries: WorkoutLog['entries'], min?: number): WorkoutLog => ({ date: '2026-12-01', ts, version: 'full', entries, min });
+
+describe('итоги', () => {
+  it('склонение', () => {
+    expect([1, 2, 5, 11, 21, 22, 112].map((n) => `${n} ${plural(n, REPS)}`)).toEqual([
+      '1 повтор', '2 повтора', '5 повторов', '11 повторов', '21 повтор', '22 повтора', '112 повторов',
+    ]);
+  });
+  it('считает повторы, подходы и сравнивает с прошлым разом', () => {
+    const hist = [
+      w(1000, [{ ex: 'push', step: 2, sets: [{ reps: 10 }, { reps: 10 }] }, { ex: 'legs', step: 2, sets: [{ reps: 15 }] }]),
+    ];
+    const s = summarize(
+      [
+        { ex: 'push', step: 2, sets: [{ reps: 12 }, { reps: 10 }] },
+        { ex: 'legs', step: 3, sets: [{ reps: 12 }] },
+        { ex: 'core', step: 1, sets: [{ reps: 25 }] },
+        { ex: 'pull', step: 1, sets: [] },
+      ],
+      5000,
+      5000 + 14 * 60_000,
+      hist,
+    );
+    expect(s.minutes).toBe(14);
+    expect(s.exercises).toBe(3);
+    expect(s.sets).toBe(4);
+    expect(s.reps).toBe(34);
+    expect(s.holdSec).toBe(25);
+    expect(s.lines.map((l) => l.vs)).toEqual(['+2 повтора к прошлому разу', 'новая ступень', 'первый раз']);
+  });
+  it('меньше, чем в прошлый раз, — без подписи', () => {
+    const s = summarize([{ ex: 'push', step: 2, sets: [{ reps: 8 }] }], 5000, 6000, [w(1000, [{ ex: 'push', step: 2, sets: [{ reps: 10 }] }])]);
+    expect(s.lines[0].vs).toBeNull();
+  });
+  it('зал: прибавка веса', () => {
+    const s = summarize([{ ex: 'g_bench', sets: [{ reps: 10, kg: 12.5 }] }], 5000, 6000, [w(1000, [{ ex: 'g_bench', sets: [{ reps: 10, kg: 10 }] }])]);
+    expect(s.lines[0].vs).toBe('+2,5 кг к прошлому разу');
+  });
+});
+
+describe('календарь', () => {
+  it('декабрь 2026 начинается со вторника', () => {
+    const g = monthGrid(2026, 12);
+    expect(g[0]).toEqual([null, '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06']);
+    expect(g.at(-1)).toEqual(['2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31', null, null, null]);
+    expect(g.length).toBe(5);
+  });
+  it('листание через год', () => {
+    expect(shiftMonth(2026, 12, 1)).toEqual([2027, 1]);
+    expect(shiftMonth(2027, 1, -1)).toEqual([2026, 12]);
+  });
+  it('итоги за всё время', () => {
+    expect(totals([w(1, [{ ex: 'push', step: 1, sets: [{ reps: 10 }, { reps: 8 }] }, { ex: 'core', step: 1, sets: [{ reps: 30 }] }], 20)])).toEqual({
+      workouts: 1, sets: 3, reps: 18, minutes: 20,
+    });
+  });
+});
+
+describe('голос', () => {
+  it('первый подход и следующий', () => {
+    expect(sayTarget('Присед', 12, false, 3, 0)).toBe('Присед. 3 подхода по 12 повторов.');
+    expect(sayTarget('Планка 30 секунд', 30, true, 2, 1)).toBe('Подход 2. 30 секунд.');
+  });
+});

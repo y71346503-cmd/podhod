@@ -44,6 +44,59 @@ export function beep() {
   }
 }
 
+// ---------- Голос тренера ----------
+// Голос встроен в телефон и работает без интернета, если в системе есть русский голос.
+let voiceOn = true;
+let ruVoice: SpeechSynthesisVoice | null | undefined;
+const synth = () => (typeof speechSynthesis === 'undefined' ? null : speechSynthesis);
+
+export function setVoice(on: boolean) {
+  voiceOn = on;
+  if (!on) synth()?.cancel();
+}
+
+function pickVoice(): SpeechSynthesisVoice | null | undefined {
+  const vs = synth()?.getVoices() ?? [];
+  if (!vs.length) return undefined; // список ещё не загрузился
+  return vs.find((v) => v.lang?.toLowerCase().startsWith('ru')) ?? null;
+}
+
+/** Есть ли русский голос: true, false или null — пока неизвестно. */
+export function hasRussianVoice(): boolean | null {
+  const v = pickVoice();
+  return v === undefined ? null : v !== null;
+}
+
+/** Вызывать из нажатия: iPhone разрешает речь только после касания. */
+export function unlockVoice() {
+  const s = synth();
+  if (!s) return;
+  try {
+    const u = new SpeechSynthesisUtterance(' ');
+    u.volume = 0;
+    s.speak(u);
+  } catch {
+    /* без голоса тоже работаем */
+  }
+}
+
+export function speak(text: string) {
+  const s = synth();
+  if (!voiceOn || !s) return;
+  try {
+    if (!ruVoice) ruVoice = pickVoice();
+    if (ruVoice === null) return; // нет русского голоса — молчим, чем читать с акцентом
+    s.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'ru-RU';
+    if (ruVoice) u.voice = ruVoice;
+    u.rate = 1.02;
+    s.speak(u);
+  } catch {
+    /* ничего */
+  }
+}
+
 // ---------- Экран не гаснет во время тренировки ----------
 let lock: { release: () => Promise<void> } | null = null;
 let wanted = false;

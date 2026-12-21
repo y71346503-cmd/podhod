@@ -12,6 +12,10 @@ const paths = {
   map: 'M12 21s-7-6.2-7-11.5a7 7 0 1 1 14 0C19 14.8 12 21 12 21Zm0-8.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
   edit: 'M4 20h4L19 9l-4-4L4 16v4ZM14 6l4 4',
   plus: 'M12 5v14M5 12h14',
+  sound: 'M4 9.5h3.5L12 5.5v13l-4.5-4H4zM15.5 9a4.2 4.2 0 0 1 0 6M18.2 6.5a7.8 7.8 0 0 1 0 11',
+  mute: 'M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5',
+  info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v5.5M12 7.6v.4',
+  next: 'M9 6l6 6-6 6',
 } as const;
 
 export function Icon({ name, size = 24 }: { name: keyof typeof paths; size?: number }) {

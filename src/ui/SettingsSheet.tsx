@@ -4,6 +4,7 @@ import { db, updateSettings, type Settings } from '../db/db';
 import type { LocalNow } from '../logic/dates';
 import { Seg, Sheet, NumberInput } from './kit';
 import { DayPicker } from './Onboarding';
+import { hasRussianVoice, setVoice, speak } from './device';
 import { CalendarBlock, BackupBlock } from './Backup';
 
 export function SettingsSheet({ settings, now, onClose }: { settings: Settings; now: LocalNow; onClose: () => void }) {
@@ -45,6 +46,27 @@ export function SettingsSheet({ settings, now, onClose }: { settings: Settings; 
           <Seg value={settings.gym} label="Зал" onChange={(v) => void updateSettings({ gym: v })}
             options={[{ value: true, label: 'Есть' }, { value: false, label: 'Нет' }]} />
         </div>
+      </div>
+
+      <div className="card">
+        <div className="field">
+          <span className="label">Голос тренера на тренировке</span>
+          <Seg
+            value={settings.voice !== false}
+            label="Голос тренера"
+            onChange={(v) => {
+              void updateSettings({ voice: v });
+              setVoice(v);
+              if (v) speak('Голос включён.');
+            }}
+            options={[{ value: true, label: 'Вкл' }, { value: false, label: 'Выкл' }]}
+          />
+        </div>
+        <p className="small">
+          {hasRussianVoice() === false
+            ? 'На этом телефоне нет русского голоса. Добавь его: Настройки → Универсальный доступ → Устный контент → Голоса → Русский.'
+            : 'Называет упражнение, считает «три, два, один» и говорит, когда отдых окончен. Работает без интернета.'}
+        </p>
       </div>
 
       <div className="card">
