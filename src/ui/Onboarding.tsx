@@ -1,0 +1,234 @@
+// Первый запуск: вес и возраст → дни → тест силы → стартовые ступени. Меньше двух минут.
+import { useState } from 'react';
+import { askPersist, db } from '../db/db';
+import { WEEKDAYS, yerevanNow } from '../logic/dates';
+import { HOME, HOME_CODES, type HomeCode } from '../logic/exercises';
+import { placeFromTest, toggleDay } from '../logic/program';
+import { elapsedSec } from '../logic/timer';
+import { NumberInput, Seg } from './kit';
+import { useNow } from './device';
+
+export const TEST_HINT = 'Остановись, когда техника начала ломаться. До отказа не надо.';
+
+export function DayPicker({ days, onChange }: { days: number[]; onChange: (d: number[]) => void }) {
+  const [err, setErr] = useState('');
+  return (
+    <div className="stack">
+      <div className="days" role="group" aria-label="Дни тренировок">
+        {WEEKDAYS.map((w, i) => (
+          <button
+            key={w}
+            type="button"
+            aria-pressed={days.includes(i + 1)}
+            onClick={() => {
+              const r = toggleDay(days, i + 1);
+              setErr(r.error ?? '');
+              onChange(r.days);
+            }}
+          >
+            {w}
+          </button>
+        ))}
+      </div>
+      <p className="small" aria-live="polite">{err || 'Между тренировками всегда день отдыха.'}</p>
+    </div>
+  );
+}
+
+/** Секундомер для планки: «Засечь» → «Стоп» записывает секунды. */
+export function PlankTimer({ onStop }: { onStop: (sec: number) => void }) {
+  const [start, setStart] = useState<number | null>(null);
+  const now = useNow(250);
+  if (start == null)
+    return (
+      <button type="button" className="btn outline" onClick={() => setStart(Date.now())}>
+        Засечь время
+      </button>
+    );
+  return (
+    <button
+      type="button"
+      className="btn outline"
+      onClick={() => {
+        onStop(elapsedSec(start, Date.now()));
+        setStart(null);
+      }}
+    >
+      Стоп · <span className="num">{elapsedSec(start, now)} с</span>
+    </button>
+  );
+}
+
+export interface TestValues {
+  push: number | null;
+  squat: number | null;
+  plank: number | null;
+  pullups: number | null;
+}
+
+export function TestFields({ v, set, hasBar }: { v: TestValues; set: (v: TestValues) => void; hasBar: boolean }) {
+  return (
+    <div className="stack">
+      <p className="note">{TEST_HINT}</p>
+      <div className="field">
+        <label htmlFor="t-push">Отжимания, сколько раз</label>
+        <NumberInput id="t-push" value={v.push} onChange={(x) => set({ ...v, push: x })} placeholder="например, 8" />
+        <span className="small">Обычные, от пола. Ни одного — ставь 0.</span>
+      </div>
+      <div className="field">
+        <label htmlFor="t-squat">Приседания, сколько раз</label>
+        <NumberInput id="t-squat" value={v.squat} onChange={(x) => set({ ...v, squat: x })} placeholder="например, 20" />
+      </div>
+      <div className="field">
+        <label htmlFor="t-plank">Планка, секунды</label>
+        <div className="row">
+          <div className="grow">
+            <NumberInput id="t-plank" value={v.plank} onChange={(x) => set({ ...v, plank: x })} placeholder="например, 30" />
+          </div>
+          <PlankTimer onStop={(s) => set({ ...v, plank: s })} />
+        </div>
+      </div>
+      {hasBar && (
+        <div className="field">
+          <label htmlFor="t-pull">Подтягивания (можно пропустить)</label>
+          <NumberInput id="t-pull" value={v.pullups} onChange={(x) => set({ ...v, pullups: x })} placeholder="пусто — пропустить" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Onboarding() {
+  const [step, setStep] = useState(0);
+  const [weight, setWeight] = useState<number | null>(null);
+  const [adult, setAdult] = useState<boolean | null>(null);
+  const [days, setDays] = useState<number[]>([1, 3, 5]);
+  const [hasBar, setHasBar] = useState(false);
+  const [test, setTest] = useState<TestValues>({ push: null, squat: null, plank: null, pullups: null });
+  const [busy, setBusy] = useState(false);
+
+  const today = yerevanNow().ymd;
+  const testDone = test.push != null && test.squat != null && test.plank != null;
+  const steps = testDone
+    ? placeFromTest(
+        { date: today, push: test.push ?? 0, squat: test.squat ?? 0, plank: test.plank ?? 0, pullups: test.pullups },
+        hasBar,
+      )
+    : null;
+
+  async function finish() {
+    if (!steps || weight == null || adult == null) return;
+    setBusy(true);
+    await db.transaction('rw', db.settings, db.tests, async () => {
+      await db.settings.put({
+        key: 'me',
+        weightKg: weight,
+        adult,
+        days,
+        hasBar,
+        gym: null,
+        startDate: today,
+        initialSteps: steps,
+        pauses: [],
+        budget: null,
+        calTime: '17:00',
+        lastBackupAt: null,
+        backupNagAfter: null,
+        sorenessShown: false,
+      });
+      await db.tests.add({
+        date: today,
+        push: test.push ?? 0,
+        squat: test.squat ?? 0,
+        plank: test.plank ?? 0,
+        pullups: hasBar ? test.pullups : null,
+      });
+    });
+    void askPersist();
+  }
+
+  const okWeight = weight != null && weight >= 25 && weight <= 250;
+
+  return (
+    <div className="screen" style={{ paddingBottom: 'calc(var(--safe-bottom) + 24px)' }}>
+      <div className="topbar">
+        <h1>Подход</h1>
+        <span className="small num">{step + 1} из 4</span>
+      </div>
+
+      {step === 0 && (
+        <>
+          <p className="sub">Личный тренер. Каждый день — одно действие. Данные остаются только на этом телефоне.</p>
+          <div className="card">
+            <div className="field">
+              <label htmlFor="w">Вес, кг</label>
+              <NumberInput id="w" decimal value={weight} onChange={setWeight} placeholder="например, 60" big />
+              <span className="small">Нужен только для нормы белка.</span>
+            </div>
+            <div className="field">
+              <span className="label">Мне уже 18</span>
+              <Seg value={adult} onChange={setAdult} label="Мне уже 18" options={[{ value: true, label: 'Да' }, { value: false, label: 'Нет' }]} />
+            </div>
+          </div>
+          <button className="btn primary block" disabled={!okWeight || adult == null} onClick={() => setStep(1)}>
+            Дальше
+          </button>
+        </>
+      )}
+
+      {step === 1 && (
+        <>
+          <h2 style={{ fontSize: 24 }}>В какие дни тренируемся?</h2>
+          <div className="card">
+            <DayPicker days={days} onChange={setDays} />
+          </div>
+          <button className="btn primary block" disabled={!days.length} onClick={() => setStep(2)}>
+            Дальше
+          </button>
+          <button className="btn quiet" onClick={() => setStep(0)}>Назад</button>
+        </>
+      )}
+
+      {step === 2 && (
+        <>
+          <h2 style={{ fontSize: 24 }}>Короткий тест силы</h2>
+          <div className="card">
+            <div className="switch-row">
+              <span>Есть турник дома или рядом?</span>
+              <div style={{ width: 150 }}>
+                <Seg value={hasBar} onChange={setHasBar} label="Турник" options={[{ value: true, label: 'Да' }, { value: false, label: 'Нет' }]} />
+              </div>
+            </div>
+            <TestFields v={test} set={setTest} hasBar={hasBar} />
+          </div>
+          <button className="btn primary block" disabled={!testDone} onClick={() => setStep(3)}>
+            Дальше
+          </button>
+          <button className="btn quiet" onClick={() => setStep(1)}>Назад</button>
+        </>
+      )}
+
+      {step === 3 && steps && (
+        <>
+          <h2 style={{ fontSize: 24 }}>Твои стартовые ступени</h2>
+          <div className="card">
+            <div className="list">
+              {HOME_CODES.map((c: HomeCode) => (
+                <div className="list-item" key={c}>
+                  <span className="badge">{HOME[c].area}</span>
+                  <span className="grow title">{HOME[c].steps[steps[c] - 1].name}</span>
+                  <span className="small num">{steps[c]}/{HOME[c].steps.length}</span>
+                </div>
+              ))}
+            </div>
+            <p className="small">Первый месяц — одни и те же 5 упражнений, по 2 подхода. Учим технику.</p>
+          </div>
+          <button className="btn primary block" disabled={busy} onClick={finish}>
+            Поехали
+          </button>
+          <button className="btn quiet" onClick={() => setStep(2)}>Назад</button>
+        </>
+      )}
+    </div>
+  );
+}

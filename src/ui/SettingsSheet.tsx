@@ -1,0 +1,79 @@
+// Настройки за шестерёнкой.
+import { useState } from 'react';
+import { db, updateSettings, type Settings } from '../db/db';
+import type { LocalNow } from '../logic/dates';
+import { Seg, Sheet, NumberInput } from './kit';
+import { DayPicker } from './Onboarding';
+import { CalendarBlock, BackupBlock } from './Backup';
+
+export function SettingsSheet({ settings, now, onClose }: { settings: Settings; now: LocalNow; onClose: () => void }) {
+  const [weight, setWeight] = useState<number | null>(settings.weightKg);
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  return (
+    <Sheet title="Настройки" onClose={onClose}>
+      <div className="card">
+        <div className="field">
+          <label htmlFor="s-w">Вес, кг</label>
+          <NumberInput
+            id="s-w"
+            decimal
+            value={weight}
+            onChange={(v) => {
+              setWeight(v);
+              if (v != null && v >= 25 && v <= 250) void updateSettings({ weightKg: v });
+            }}
+          />
+        </div>
+        <div className="field">
+          <span className="label">Мне уже 18</span>
+          <Seg value={settings.adult} label="Мне уже 18" onChange={(v) => void updateSettings({ adult: v })}
+            options={[{ value: true, label: 'Да' }, { value: false, label: 'Нет' }]} />
+        </div>
+      </div>
+
+      <div className="card">
+        <span className="label">Дни тренировок</span>
+        <DayPicker days={settings.days} onChange={(d) => d.length && void updateSettings({ days: d })} />
+        <div className="field">
+          <span className="label">Турник</span>
+          <Seg value={settings.hasBar} label="Турник" onChange={(v) => void updateSettings({ hasBar: v })}
+            options={[{ value: true, label: 'Есть' }, { value: false, label: 'Нет' }]} />
+        </div>
+        <div className="field">
+          <span className="label">Доступ в зал (со второго месяца)</span>
+          <Seg value={settings.gym} label="Зал" onChange={(v) => void updateSettings({ gym: v })}
+            options={[{ value: true, label: 'Есть' }, { value: false, label: 'Нет' }]} />
+        </div>
+      </div>
+
+      <CalendarBlock settings={settings} now={now} />
+      <BackupBlock settings={settings} now={now} />
+
+      <div className="card">
+        <p className="small">
+          Все записи хранятся только на этом телефоне. Ничего никуда не отправляется. Удалишь приложение без копии — записи пропадут.
+        </p>
+        {!confirmReset ? (
+          <button className="btn quiet" onClick={() => setConfirmReset(true)}>Стереть всё и начать заново</button>
+        ) : (
+          <>
+            <p><strong>Стереть все тренировки, еду и настройки? Вернуть можно только из копии.</strong></p>
+            <div className="row">
+              <button className="btn grow" onClick={() => setConfirmReset(false)}>Отмена</button>
+              <button
+                className="btn grow"
+                onClick={async () => {
+                  await db.delete();
+                  location.reload();
+                }}
+              >
+                Стереть
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </Sheet>
+  );
+}

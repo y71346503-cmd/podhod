@@ -1,0 +1,210 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+
+// ---------- Иконки ----------
+const paths = {
+  today: 'M4 12h3l2-6 4 12 2-6h5',
+  eat: 'M7 3v8a2 2 0 0 0 2 2v8M11 3v8M15 3c2 0 3 2 3 5s-1 5-3 5v8',
+  progress: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+  gear: 'M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm7.4-3.5c0-.5 0-1-.1-1.4l2-1.6-2-3.4-2.4 1a7.4 7.4 0 0 0-2.4-1.4L14 2h-4l-.4 2.6a7.4 7.4 0 0 0-2.4 1.4l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 2.8l-2 1.6 2 3.4 2.4-1c.7.6 1.5 1 2.4 1.4L10 22h4l.4-2.6c.9-.3 1.7-.8 2.4-1.4l2.4 1 2-3.4-2-1.6c.1-.4.2-.9.2-1.4Z',
+  close: 'M6 6l12 12M18 6 6 18',
+  back: 'M15 5l-7 7 7 7',
+  check: 'M5 12.5l4.5 4.5L19 7',
+  map: 'M12 21s-7-6.2-7-11.5a7 7 0 1 1 14 0C19 14.8 12 21 12 21Zm0-8.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
+  edit: 'M4 20h4L19 9l-4-4L4 16v4ZM14 6l4 4',
+  plus: 'M12 5v14M5 12h14',
+} as const;
+
+export function Icon({ name, size = 24 }: { name: keyof typeof paths; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={paths[name]} />
+    </svg>
+  );
+}
+
+// ---------- Шторка ----------
+export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, []);
+  return (
+    <div className="sheet-backdrop" onClick={onClose} role="presentation">
+      <div className="sheet" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+        <div className="sheet-head">
+          <h2>{title}</h2>
+          <button className="icon-btn" onClick={onClose} aria-label="Закрыть">
+            <Icon name="close" />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// ---------- Плюс-минус ----------
+export function Stepper(props: {
+  value: number;
+  onChange: (v: number) => void;
+  step?: number;
+  min?: number;
+  max?: number;
+  unit?: string;
+  compact?: boolean;
+  label?: string;
+}) {
+  const { value, onChange, step = 1, min = 0, max = 999, unit, compact, label } = props;
+  const set = (v: number) => onChange(Math.min(max, Math.max(min, Math.round(v * 10) / 10)));
+  return (
+    <div className={`stepper${compact ? ' compact' : ''}`} role="group" aria-label={label}>
+      <button type="button" onClick={() => set(value - step)} aria-label="Меньше">−</button>
+      <div className="value num" aria-live="polite">
+        {String(value).replace('.', ',')}
+        {unit && <small>{unit}</small>}
+      </div>
+      <button type="button" onClick={() => set(value + step)} aria-label="Больше">+</button>
+    </div>
+  );
+}
+
+export function Seg<T extends string | number | boolean>(props: {
+  value: T | null | undefined;
+  options: { value: T; label: string }[];
+  onChange: (v: T) => void;
+  label?: string;
+}) {
+  return (
+    <div className="seg" role="group" aria-label={props.label}>
+      {props.options.map((o) => (
+        <button key={String(o.value)} type="button" aria-pressed={props.value === o.value} onClick={() => props.onChange(o.value)}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// ---------- Тост с отменой ----------
+interface ToastMsg {
+  id: number;
+  text: string;
+  action?: { label: string; run: () => void };
+}
+const ToastCtx = createContext<(t: Omit<ToastMsg, 'id'>) => void>(() => {});
+
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [msg, setMsg] = useState<ToastMsg | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const show = useCallback((t: Omit<ToastMsg, 'id'>) => {
+    window.clearTimeout(timer.current);
+    setMsg({ ...t, id: Date.now() });
+    timer.current = window.setTimeout(() => setMsg(null), 4000);
+  }, []);
+  return (
+    <ToastCtx.Provider value={show}>
+      {children}
+      {msg && (
+        <div className="toast" role="status">
+          <span className="grow">{msg.text}</span>
+          {msg.action && (
+            <button
+              onClick={() => {
+                msg.action?.run();
+                setMsg(null);
+              }}
+            >
+              {msg.action.label}
+            </button>
+          )}
+        </div>
+      )}
+    </ToastCtx.Provider>
+  );
+}
+
+export const useToast = () => useContext(ToastCtx);
+
+// ---------- Буфер обмена, файлы ----------
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    ta.remove();
+    return ok;
+  }
+}
+
+/** На iPhone «Поделиться» → «Сохранить в Файлы» надёжнее скачивания. */
+export async function saveFile(name: string, text: string, type: string): Promise<void> {
+  const file = new File([text], name, { type });
+  const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
+  if (nav.canShare?.({ files: [file] })) {
+    try {
+      await nav.share({ files: [file], title: name });
+      return;
+    } catch (e) {
+      if ((e as DOMException)?.name === 'AbortError') return;
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+export function NumberInput(props: {
+  value: number | null;
+  onChange: (v: number | null) => void;
+  placeholder?: string;
+  decimal?: boolean;
+  id?: string;
+  big?: boolean;
+  ariaLabel?: string;
+}) {
+  const [text, setText] = useState(props.value == null ? '' : String(props.value).replace('.', ','));
+  useEffect(() => {
+    const cur = text.trim() === '' ? null : Number(text.replace(',', '.'));
+    if (cur !== props.value) setText(props.value == null ? '' : String(props.value).replace('.', ','));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.value]);
+  return (
+    <input
+      id={props.id}
+      className={`input num${props.big ? ' big' : ''}`}
+      inputMode={props.decimal ? 'decimal' : 'numeric'}
+      pattern={props.decimal ? '[0-9]*[.,]?[0-9]*' : '[0-9]*'}
+      placeholder={props.placeholder}
+      aria-label={props.ariaLabel}
+      value={text}
+      onChange={(e) => {
+        const t = e.target.value.replace(/[^\d.,]/g, '');
+        setText(t);
+        const n = Number(t.replace(',', '.'));
+        props.onChange(t.trim() === '' || Number.isNaN(n) ? null : n);
+      }}
+    />
+  );
+}
