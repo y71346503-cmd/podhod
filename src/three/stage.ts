@@ -1,4 +1,4 @@
-// 3D-атлет: объёмное тело, снаряды, свет и мягкая тень. Всё рисуется на телефоне, без сети.
+// 3D-атлет: анатомическая фигура с отдельными мышцами, снаряды, свет и мягкая тень. Всё рисуется на телефоне, без сети.
 // Один WebGL-контекст на всё приложение: каждая картинка рисуется в общем рендере
 // и копируется в свой обычный canvas. Это бережёт батарею и память iPhone.
 import {
@@ -7,7 +7,6 @@ import {
   CanvasTexture,
   CylinderGeometry,
   DirectionalLight,
-  DoubleSide,
   Float32BufferAttribute,
   Group,
   HemisphereLight,
@@ -19,6 +18,7 @@ import {
   PCFSoftShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
+  RepeatWrapping,
   Scene,
   ShadowMaterial,
   SphereGeometry,
@@ -31,16 +31,17 @@ import {
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { ANIMS, SAMPLES, type AnimId, type Prop } from '../logic/poses';
 import { BONE } from '../logic/rig';
+import { LIMB, NECK_LEN, TB, TF, TORSO_GROW, TW, buildAnatomy, interp, type Prof } from './anatomy';
 import { bodyAt, cfgOf, type Body3, type P3 } from './body';
 
-// ---------- Цвета (те же, что у 2D-атлета) ----------
+// ---------- Цвета ----------
+// Мышцы окрашены по вершинам (anatomy.ts), здесь — основа под ними, голова и снаряды.
 const LIGHT = {
-  skin: '#e2b18c',
-  shirt: '#2f6b68',
-  shorts: '#2b3036',
-  shoe: '#f2f3f4',
-  sole: '#7b838b',
-  hair: '#3a2a21',
+  cream: '#ece4cf',
+  skull: '#bab3dc',
+  face: '#dea3a5',
+  jaw: '#a9d2a4',
+  nose: '#e3a9a0',
   prop: '#b9a68e',
   prop2: '#9c8a73',
   iron: '#4a5057',
@@ -54,10 +55,7 @@ const LIGHT = {
 type Pal = typeof LIGHT;
 const DARK: Pal = {
   ...LIGHT,
-  shirt: '#4a8c86',
-  shorts: '#444b54',
-  shoe: '#dfe2e5',
-  sole: '#6c747c',
+  cream: '#e2d9c2',
   prop: '#8b7b66',
   prop2: '#6f6252',
   iron: '#79828b',
@@ -67,12 +65,11 @@ const DARK: Pal = {
   wall: '#2c312e',
 };
 const ROUGH: Record<keyof Pal, [number, number]> = {
-  skin: [0.55, 0],
-  shirt: [0.85, 0],
-  shorts: [0.8, 0],
-  shoe: [0.5, 0],
-  sole: [0.7, 0],
-  hair: [0.9, 0],
+  cream: [0.45, 0],
+  skull: [0.55, 0],
+  face: [0.6, 0],
+  jaw: [0.6, 0],
+  nose: [0.6, 0],
   prop: [0.7, 0],
   prop2: [0.7, 0],
   iron: [0.42, 0.35],
@@ -90,27 +87,7 @@ const tmp = new Vector3();
 const m4 = new Matrix4();
 
 // ---------- Геометрия тела ----------
-type Prof = [number, number][];
-
-/** Плавная кривая через точки профиля (Катмулл — Ром). */
-function interp(p: Prof, t: number): number {
-  if (t <= p[0][0]) return p[0][1];
-  if (t >= p[p.length - 1][0]) return p[p.length - 1][1];
-  let i = 0;
-  while (t > p[i + 1][0]) i++;
-  const [t1, y1] = p[i];
-  const [t2, y2] = p[i + 1];
-  const y0 = p[Math.max(0, i - 1)][1];
-  const y3 = p[Math.min(p.length - 1, i + 2)][1];
-  const s = (t - t1) / (t2 - t1);
-  const m1 = (y2 - y0) / 2;
-  const m2 = (y3 - y1) / 2;
-  const s2 = s * s;
-  const s3 = s2 * s;
-  return (2 * s3 - 3 * s2 + 1) * y1 + (s3 - 2 * s2 + s) * m1 + (-2 * s3 + 3 * s2) * y2 + (s3 - s2) * m2;
-}
-
-/** Тело вращения вдоль +Y от 0 до len с круглыми концами: рука, нога, шея, кроссовок. */
+/** Тело вращения вдоль +Y от 0 до len с круглыми концами: основа руки, ноги, шеи, стопа. */
 function limbGeo(len: number, prof: Prof, capStart = true, capEnd = true, seg = 22): LatheGeometry {
   const pts: Vector2[] = [];
   const r0 = prof[0][1];
@@ -124,11 +101,6 @@ function limbGeo(len: number, prof: Prof, capStart = true, capEnd = true, seg = 
   if (capEnd) for (let k = 1; k <= N; k++) pts.push(new Vector2(r1 * Math.cos((k / N) * Math.PI * 0.5), len + r1 * Math.sin((k / N) * Math.PI * 0.5)));
   return new LatheGeometry(pts, seg);
 }
-
-// Корпус: полуширина, глубина спереди (грудь, живот) и сзади (лопатки, ягодицы) вдоль позвоночника.
-const TW: Prof = [[-0.16, 5.6], [-0.08, 7.2], [0.05, 8.2], [0.3, 7.1], [0.6, 8.3], [0.8, 10.1], [0.9, 10.1], [0.97, 6], [1, 3.4]];
-const TF: Prof = [[-0.16, 2.6], [-0.08, 3.6], [0.05, 5], [0.3, 5], [0.55, 5.1], [0.75, 6.3], [0.9, 5.2], [1, 2.9]];
-const TB: Prof = [[-0.16, 3.2], [-0.08, 4.6], [0.02, 6.1], [0.2, 4.9], [0.45, 4.4], [0.7, 5.6], [0.88, 5.3], [1, 2.9]];
 
 /** Корпус (или его часть от t0 до t1) с эллиптическим сечением и куполом на закрытом конце. */
 function torsoGeo(t0: number, t1: number, grow: number, closeBottom: boolean, closeTop: boolean): BufferGeometry {
@@ -172,16 +144,46 @@ function torsoGeo(t0: number, t1: number, grow: number, closeBottom: boolean, cl
   return g;
 }
 
-// ---------- Материалы и сцена ----------
+// ---------- Материалы ----------
 type Mats = Record<keyof Pal, MeshStandardMaterial>;
 
 function makeMats(): Mats {
   const out = {} as Mats;
   for (const k of Object.keys(LIGHT) as (keyof Pal)[]) {
     const [roughness, metalness] = ROUGH[k];
-    out[k] = new MeshStandardMaterial({ color: LIGHT[k], roughness, metalness, side: k === 'shirt' || k === 'shorts' ? DoubleSide : undefined });
+    out[k] = new MeshStandardMaterial({ color: LIGHT[k], roughness, metalness });
   }
   return out;
+}
+
+/** Тонкие волокна на мышцах: светлые и тёмные полоски вдоль мышцы, бесшовно повторяются. */
+function fiberTexture(): CanvasTexture | null {
+  const S = 128;
+  const c = document.createElement('canvas');
+  c.width = c.height = S;
+  const g = c.getContext('2d');
+  if (!g) return null;
+  const img = g.createImageData(S, S);
+  const T = Math.PI * 2;
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      const wob = 0.9 * Math.sin((T * 2 * y) / S + (T * 3 * x) / S);
+      const line = 0.5 + 0.5 * Math.sin((T * 18 * x) / S + wob);
+      const v = 255 * (0.25 + 0.6 * line ** 1.5 * (0.85 + 0.15 * Math.sin((T * 7 * y) / S + (T * 5 * x) / S)));
+      const i = (y * S + x) * 4;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+      img.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  const t = new CanvasTexture(c);
+  t.wrapS = t.wrapT = RepeatWrapping;
+  return t;
+}
+
+/** Материал мышц: цвет из вершин, тонкие волокна рельефом. */
+function makeMuscleMat(bump: CanvasTexture | null): MeshStandardMaterial {
+  return new MeshStandardMaterial({ vertexColors: true, roughness: 0.58, metalness: 0, bumpMap: bump, bumpScale: 0.9 });
 }
 
 function mesh(g: BufferGeometry, m: Material): Mesh {
@@ -191,120 +193,140 @@ function mesh(g: BufferGeometry, m: Material): Mesh {
   return me;
 }
 
-/** Ставит объект в точку a, ось +Y смотрит на b. */
-function aimY(o: Object3D, a: Vector3, b: Vector3) {
-  o.position.copy(a);
-  o.quaternion.setFromUnitVectors(Y, tmp.subVectors(b, a).normalize());
-}
-
 function basis(o: Object3D, x: P3, y: P3, z: P3) {
   m4.makeBasis(V3(x), V3(y), V3(z));
   o.quaternion.setFromRotationMatrix(m4);
+}
+
+/** Часть v поперёк единичной оси axis, умноженная на k. */
+function across(v: Vector3, axis: Vector3, k = 1): Vector3 {
+  return v.clone().addScaledVector(axis, -v.dot(axis)).multiplyScalar(k);
+}
+
+/** «Перёд» сегмента: сумма подсказок поперёк кости. Плавно меняется, не перескакивает. */
+function frontOf(dir: Vector3, hints: [Vector3, number][]): Vector3 {
+  const f = new Vector3();
+  for (const [v, k] of hints) f.add(across(v, dir, k));
+  if (f.lengthSq() < 1e-8) f.copy(across(Math.abs(dir.x) < 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 0, 1), dir));
+  return f.normalize();
+}
+
+/** Ставит сегмент: ось +Y по кости, +Z вперёд, +X наружу (для одной из сторон — зеркально). */
+function place(o: Object3D, at: Vector3, dir: Vector3, front: Vector3, mirror: boolean) {
+  const x = new Vector3().crossVectors(dir, front);
+  m4.makeBasis(x, dir, front);
+  o.position.copy(at);
+  o.quaternion.setFromRotationMatrix(m4);
+  o.scale.x = mirror ? -1 : 1;
 }
 
 class Rig {
   root = new Group();
   private torso = new Group();
   private head = new Group();
-  private neck: Mesh;
-  private upper: Mesh[] = [];
-  private fore: Mesh[] = [];
-  private sleeve: Mesh[] = [];
-  private delt: Mesh[] = [];
+  private neck = new Group();
+  private upper: Group[] = [];
+  private fore: Group[] = [];
+  private thigh: Group[] = [];
+  private shin: Group[] = [];
   private hand: Mesh[] = [];
-  private thigh: Mesh[] = [];
-  private shin: Mesh[] = [];
-  private shortLeg: Mesh[] = [];
-  private shoe: Mesh[] = [];
-  private sole: Mesh[] = [];
+  private foot: Mesh[] = [];
 
-  constructor(m: Mats) {
-    this.torso.add(mesh(torsoGeo(0.16, 1, 0.3, false, true), m.shirt), mesh(torsoGeo(-0.16, 0.27, 0.12, true, false), m.shorts));
-    const gUpper = limbGeo(BONE.upper, [[0, 3.6], [0.4, 3.55], [1, 2.8]]);
-    const gFore = limbGeo(BONE.fore, [[0, 2.85], [0.25, 3.05], [1, 2.0]]);
-    const gSleeve = limbGeo(BONE.upper * 0.42, [[0, 4.4], [1, 4.0]], true, false);
-    const gThigh = limbGeo(BONE.thigh, [[0, 5.2], [0.45, 4.7], [1, 3.6]]);
-    const gShin = limbGeo(BONE.shin, [[0, 3.6], [0.25, 3.95], [0.7, 2.8], [1, 2.3]]);
-    const gShort = limbGeo(BONE.thigh * 0.46, [[0, 6.0], [1, 5.5]], true, false);
-    const gShoe = limbGeo(11.5, [[0, 2.7], [0.3, 3.0], [0.75, 2.9], [1, 2.4]]);
-    const gSole = limbGeo(12.2, [[0, 2.8], [0.5, 3.15], [1, 2.6]]);
+  constructor(m: Mats, muscle: Material) {
+    const A = buildAnatomy();
+    const seg = (base: BufferGeometry, muscles: BufferGeometry) => {
+      const g = new Group();
+      g.add(mesh(base, m.cream), mesh(muscles, muscle));
+      return g;
+    };
+    this.torso.add(mesh(torsoGeo(-0.16, 1, TORSO_GROW, true, true), m.cream), mesh(A.torso, muscle));
+    const neck = seg(limbGeo(NECK_LEN, LIMB.neck), A.neck);
+    this.neck.add(...neck.children);
+    const gUpper = limbGeo(BONE.upper, LIMB.upper);
+    const gFore = limbGeo(BONE.fore, LIMB.fore);
+    const gThigh = limbGeo(BONE.thigh, LIMB.thigh);
+    const gShin = limbGeo(BONE.shin, LIMB.shin);
+    const gFoot = limbGeo(10.5, [[0, 2.5], [0.3, 2.75], [0.75, 2.85], [1, 2.35]]);
     const gBall = new SphereGeometry(1, 24, 16);
     for (let i = 0; i < 2; i++) {
-      this.upper.push(mesh(gUpper, m.skin));
-      this.fore.push(mesh(gFore, m.skin));
-      this.sleeve.push(mesh(gSleeve, m.shirt));
-      const d = mesh(gBall, m.shirt);
-      d.scale.setScalar(4.5);
-      this.delt.push(d);
-      const h = mesh(gBall, m.skin);
-      h.scale.set(1.9, 2.5, 1.6);
+      this.upper.push(seg(gUpper, A.upper));
+      this.fore.push(seg(gFore, A.fore));
+      this.thigh.push(seg(gThigh, A.thigh));
+      this.shin.push(seg(gShin, A.shin));
+      const h = mesh(gBall, m.cream);
+      h.scale.set(1.8, 2.5, 1.45);
       this.hand.push(h);
-      this.thigh.push(mesh(gThigh, m.skin));
-      this.shin.push(mesh(gShin, m.skin));
-      this.shortLeg.push(mesh(gShort, m.shorts));
-      const s = mesh(gShoe, m.shoe);
-      s.scale.set(1.02, 1, 0.74);
-      this.shoe.push(s);
-      const so = mesh(gSole, m.sole);
-      so.scale.set(1.04, 1, 0.3);
-      this.sole.push(so);
+      const f = mesh(gFoot, m.cream);
+      f.scale.set(0.8, 0.95, 0.7);
+      this.foot.push(f);
     }
-    this.neck = mesh(limbGeo(11, [[0, 3.0], [1, 2.7]]), m.skin);
-    // Голова: череп, челюсть, нос, уши, короткая стрижка.
-    const skull = mesh(gBall, m.skin);
-    skull.scale.set(5.8, 6.7, 6.3);
-    const jaw = mesh(gBall, m.skin);
-    jaw.scale.set(4.4, 4.1, 4.6);
-    jaw.position.set(0, -2.7, 1.5);
-    const nose = mesh(gBall, m.skin);
-    nose.scale.set(0.9, 1.3, 1.1);
-    nose.position.set(0, -0.8, 6.1);
-    const ears = [-1, 1].map((s) => {
-      const e = mesh(gBall, m.skin);
-      e.scale.set(0.7, 1.5, 1.1);
-      e.position.set(s * 5.7, -0.6, -0.4);
-      return e;
-    });
-    const hair = mesh(new SphereGeometry(1, 32, 16, 0, Math.PI * 2, 0, 1.9), m.hair);
-    hair.scale.set(6.1, 7.0, 6.6);
-    hair.rotation.x = -0.8;
-    hair.position.set(0, 0.25, -0.2);
-    this.head.add(skull, jaw, nose, ...ears, hair);
-    this.root.add(this.torso, this.head, this.neck, ...this.upper, ...this.fore, ...this.sleeve, ...this.delt, ...this.hand);
-    this.root.add(...this.thigh, ...this.shin, ...this.shortLeg, ...this.shoe, ...this.sole);
+    // Голова как у учебной модели: гладкий череп, лицо, жевательные мышцы, без волос.
+    const part = (mat: Material, sx: number, sy: number, sz: number, x: number, y: number, z: number) => {
+      const p = mesh(gBall, mat);
+      p.scale.set(sx, sy, sz);
+      p.position.set(x, y, z);
+      return p;
+    };
+    this.head.add(
+      part(m.skull, 5.6, 6.5, 6.2, 0, 0.3, -0.3),
+      part(m.face, 4.5, 5.2, 4.3, 0, -1.4, 2.2),
+      part(m.cream, 3.4, 0.75, 1.6, 0, 1.15, 4.75),
+      ...[-1, 1].flatMap((s) => [
+        part(m.jaw, 0.9, 2.0, 1.8, s * 3.6, -3.3, 2.6),
+        part(m.cream, 0.85, 0.7, 0.55, s * 1.75, 0.15, 5.65),
+        part(m.cream, 0.65, 1.45, 1.05, s * 5.5, -0.6, -0.4),
+      ]),
+      part(m.nose, 0.85, 1.35, 1.0, 0, -0.9, 6.2),
+      part(m.nose, 1.5, 0.45, 0.6, 0, -3.3, 5.75),
+    );
+    this.root.add(this.torso, this.head, this.neck, ...this.upper, ...this.fore, ...this.hand, ...this.thigh, ...this.shin, ...this.foot);
   }
 
-  pose(b: Body3) {
+  /** front — вид спереди: там колени в 2D сгибаются вбок, поэтому «перёд» ноги берём только по носку. */
+  pose(b: Body3, front = false) {
     this.torso.position.copy(V3(b.hip));
     basis(this.torso, b.lat, b.up, b.fwd);
     const hl = [b.hup[1] * b.hfwd[2] - b.hup[2] * b.hfwd[1], b.hup[2] * b.hfwd[0] - b.hup[0] * b.hfwd[2], b.hup[0] * b.hfwd[1] - b.hup[1] * b.hfwd[0]] as P3;
     this.head.position.copy(V3(b.head));
     basis(this.head, hl, b.hup, b.hfwd);
-    aimY(this.neck, V3(b.neck).addScaledVector(V3(b.up), -2), V3(b.head));
+    const up = V3(b.up);
+    const fwd = V3(b.fwd);
+    const lat = V3(b.lat);
+    const n0 = V3(b.neck).addScaledVector(up, -2);
+    const dn = V3(b.head).sub(n0).normalize();
+    place(this.neck, n0, dn, frontOf(dn, [[V3(b.hfwd), 1], [fwd, 0.3]]), false);
+    // Какая рука и нога на какой стороне тела: от этого зависит, где у них «наружу».
+    const chi = Math.sign(lat.dot(new Vector3().crossVectors(up, fwd))) || 1;
     for (const i of [0, 1] as const) {
+      const j = 1 - i;
       const sh = V3(b.sh[i]);
       const el = V3(b.el[i]);
       const wr = V3(b.wr[i]);
-      aimY(this.upper[i], sh, el);
-      aimY(this.sleeve[i], sh, el);
-      aimY(this.fore[i], el, wr);
-      this.delt[i].position.copy(sh).addScaledVector(V3(b.up), 0.4);
-      const fd = tmp.subVectors(wr, el).normalize().clone();
-      this.hand[i].position.copy(wr).addScaledVector(fd, 1.7);
-      this.hand[i].quaternion.setFromUnitVectors(Y, fd);
+      const armMirror = sh.clone().sub(V3(b.sh[j])).dot(lat) * chi > 0;
+      const du = el.clone().sub(sh).normalize();
+      // Бицепс смотрит туда, куда сгибается локоть; у прямой руки — вперёд или к голове.
+      place(this.upper[i], sh, du, frontOf(du, [[wr.clone().sub(el), 1 / BONE.fore], [fwd, 0.4], [up, 0.4]]), armMirror);
+      const df = wr.clone().sub(el).normalize();
+      place(this.fore[i], el, df, frontOf(df, [[sh.clone().sub(el), 1 / BONE.upper], [fwd, 0.4], [up, 0.4]]), armMirror);
+      this.hand[i].position.copy(wr).addScaledVector(df, 1.7);
+      this.hand[i].quaternion.setFromUnitVectors(Y, df);
+
       const hj = V3(b.hj[i]);
       const kn = V3(b.kn[i]);
       const an = V3(b.an[i]);
-      aimY(this.thigh[i], hj, kn);
-      aimY(this.shortLeg[i], hj, kn);
-      aimY(this.shin[i], kn, an);
+      const fd = V3(b.fd[i]);
+      const legMirror = hj.clone().sub(V3(b.hj[j])).dot(lat) * chi > 0;
+      const dt = kn.clone().sub(hj).normalize();
+      // Квадрицепс — с той стороны, куда выгибается колено; у прямой ноги — туда же, куда носок.
+      place(this.thigh[i], hj, dt, frontOf(dt, front ? [[fd, 1]] : [[kn.clone().sub(an), 1 / BONE.shin], [fd, 0.5]]), legMirror);
+      const ds = an.clone().sub(kn).normalize();
+      place(this.shin[i], kn, ds, frontOf(ds, front ? [[fd, 1], [fwd, 0.2]] : [[fd, 1], [kn.clone().sub(hj), 0.5 / BONE.thigh], [fwd, 0.2]]), legMirror);
+
       const f = b.fd[i];
       const n = b.fn[i];
       const x: P3 = [f[1] * n[2] - f[2] * n[1], f[2] * n[0] - f[0] * n[2], f[0] * n[1] - f[1] * n[0]];
-      this.shoe[i].position.copy(an).addScaledVector(V3(f), -2.4).addScaledVector(V3(n), -0.8);
-      basis(this.shoe[i], x, f, n);
-      this.sole[i].position.copy(an).addScaledVector(V3(f), -2.7).addScaledVector(V3(n), -2.25);
-      basis(this.sole[i], x, f, n);
+      this.foot[i].position.copy(an).addScaledVector(V3(f), -2.4).addScaledVector(V3(n), -1.1);
+      basis(this.foot[i], x, f, n);
     }
   }
 }
@@ -590,7 +612,7 @@ function init(): boolean {
   scene = new Scene();
   camera = new PerspectiveCamera(FOV, 1.5, 1, 2000);
   mats = makeMats();
-  rig = new Rig(mats);
+  rig = new Rig(mats, makeMuscleMat(fiberTexture()));
   scene.add(rig.root);
 
   hemi = new HemisphereLight(0xffffff, 0x7a7266, 1.7);
@@ -727,7 +749,7 @@ function draw(v: View, now: number) {
   const info = infoOf(v.id);
   applyTheme();
   const b = bodyAt(v.id, phase);
-  rig.pose(b);
+  rig.pose(b, anim.view === 'front');
   for (const f of info.built.dyn) f(b);
   show(v.id, info);
   aim(info, v.yaw, v.w / v.h);
