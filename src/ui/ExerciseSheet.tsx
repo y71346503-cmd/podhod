@@ -18,6 +18,7 @@ export function ExerciseSheet({ ex, step, onClose }: { ex: ExId; step?: number; 
   return (
     <Sheet title={name} onClose={onClose}>
       <Athlete id={scheme} label={name} />
+      <p className="small turn-hint">Потяни в сторону, чтобы повернуть</p>
       <div className="row wrap" style={{ gap: 6 }}>
         <span className="badge">{exArea(ex)}</span>
         {def?.perSide && <span className="badge quiet">на каждую сторону</span>}

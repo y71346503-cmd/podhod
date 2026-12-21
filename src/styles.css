@@ -1065,3 +1065,8 @@ ul.mistakes li::marker { color: var(--muted); }
 .legend-dot.on { background: var(--mm-main); }
 .legend-dot.walk { background: var(--a-prop2); width: 6px; height: 6px; vertical-align: 1px; }
 .icon-btn:disabled { opacity: 0.3; }
+
+/* ---------- 3D-атлет ---------- */
+.athlete.a3d.turn { touch-action: pan-y; cursor: grab; }
+.athlete.a3d.turn:active { cursor: grabbing; }
+.turn-hint { margin-top: -4px; text-align: center; }

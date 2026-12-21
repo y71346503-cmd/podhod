@@ -7,6 +7,8 @@ const base = process.env.BASE_PATH ?? '/podhod/';
 
 export default defineConfig({
   base,
+  // 3D-движок (three.js) — отдельный файл ~560 КБ, грузится только когда нужен атлет.
+  build: { chunkSizeWarningLimit: 700 },
   plugins: [
     react(),
     VitePWA({

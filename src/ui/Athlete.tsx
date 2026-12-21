@@ -1,5 +1,6 @@
-// Анимированный атлет: плотная фигура с пропорциями, одеждой и снарядами. Только SVG, без картинок.
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+// Анимированный атлет. Основной вид — объёмный (three.js, src/three/stage.ts). Если 3D на устройстве
+// недоступно, рисуем плоскую SVG-фигуру по тому же скелету.
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ANIMS, SAMPLES, type Anim, type AnimId, type Prop } from '../logic/poses';
 import { samplePose, solve, type Skeleton, type V } from '../logic/rig';
 
@@ -411,10 +412,8 @@ function usePhase(sec: number, run: boolean): number | null {
   return run ? ph : null;
 }
 
-/**
- * still — без движения (миниатюры). Иначе движение по кругу, а при «уменьшить движение» — пиковая поза.
- */
-export function Athlete({ id, still = false, label, className = '' }: { id: AnimId; still?: boolean; label?: string; className?: string }) {
+/** Плоский атлет в SVG — запасной вариант без WebGL. */
+export function Athlete2D({ id, still = false, label, className = '' }: { id: AnimId; still?: boolean; label?: string; className?: string }) {
   const anim = ANIMS[id];
   const box = useMemo(() => frameOf(anim), [anim]);
   const run = !still && !reduceMotion();
@@ -434,5 +433,55 @@ export function Athlete({ id, still = false, label, className = '' }: { id: Anim
       <ellipse className="a-shadow" cx={(sk.ankle[0][0] + sk.hip[0] + sk.shoulder[0][0]) / 3} cy={0.2} rx={Math.max(14, Math.abs(sk.shoulder[0][0] - sk.ankle[0][0]) / 2 + 10)} ry={1.6} />
       <Figure anim={anim} sk={sk} />
     </svg>
+  );
+}
+
+interface AthleteProps {
+  id: AnimId;
+  /** Без движения и без поворота (миниатюры) */
+  still?: boolean;
+  label?: string;
+  className?: string;
+}
+
+const has3D = () => typeof window !== 'undefined' && 'WebGLRenderingContext' in window && typeof ResizeObserver !== 'undefined';
+
+/**
+ * Объёмный атлет: движется по кругу, поворачивается пальцем. При «уменьшить движение» — пиковая поза.
+ * still — миниатюра: одна поза, без поворота.
+ */
+export function Athlete(props: AthleteProps) {
+  const [flat, setFlat] = useState(() => !has3D());
+  if (flat) return <Athlete2D {...props} />;
+  return <Athlete3D {...props} onFail={() => setFlat(true)} />;
+}
+
+function Athlete3D({ id, still = false, label, className = '', onFail }: AthleteProps & { onFail: () => void }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const fail = useRef(onFail);
+  fail.current = onFail;
+  useEffect(() => {
+    let handle: { dispose(): void } | null = null;
+    let dead = false;
+    import('../three/stage').then(
+      (m) => {
+        if (dead || !ref.current) return;
+        handle = m.mount(ref.current, { id, animate: !still && !reduceMotion(), interactive: !still, onFail: () => fail.current() });
+        if (!handle) fail.current();
+      },
+      () => fail.current(),
+    );
+    return () => {
+      dead = true;
+      handle?.dispose();
+    };
+  }, [id, still]);
+  return (
+    <canvas
+      ref={ref}
+      className={`athlete a3d${still ? '' : ' turn'} ${className}`}
+      role="img"
+      aria-label={label ? `Как делать: ${label}` : 'Как делать упражнение'}
+    />
   );
 }
