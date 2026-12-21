@@ -869,3 +869,32 @@ a {
 .dish .input {
   background: var(--surface);
 }
+
+.btn.disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.right {
+  text-align: right;
+}
+
+.list-item.plain {
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 0;
+}
+
+.list-item.plain:last-child {
+  border-bottom: 0;
+}
+
+.dish .btn {
+  background: var(--surface);
+}
+
+.dish .btn.quiet {
+  background: transparent;
+}

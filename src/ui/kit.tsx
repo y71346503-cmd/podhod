@@ -103,7 +103,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const show = useCallback((t: Omit<ToastMsg, 'id'>) => {
     window.clearTimeout(timer.current);
     setMsg({ ...t, id: Date.now() });
-    timer.current = window.setTimeout(() => setMsg(null), 4000);
+    timer.current = window.setTimeout(() => setMsg(null), t.action ? 7000 : 3500);
   }, []);
   return (
     <ToastCtx.Provider value={show}>
@@ -153,16 +153,16 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-/** На iPhone «Поделиться» → «Сохранить в Файлы» надёжнее скачивания. */
-export async function saveFile(name: string, text: string, type: string): Promise<void> {
+/** На iPhone «Поделиться» → «Сохранить в Файлы» надёжнее скачивания. false — если отменили. */
+export async function saveFile(name: string, text: string, type: string): Promise<boolean> {
   const file = new File([text], name, { type });
   const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
   if (nav.canShare?.({ files: [file] })) {
     try {
       await nav.share({ files: [file], title: name });
-      return;
+      return true;
     } catch (e) {
-      if ((e as DOMException)?.name === 'AbortError') return;
+      if ((e as DOMException)?.name === 'AbortError') return false;
     }
   }
   const url = URL.createObjectURL(file);
@@ -173,6 +173,7 @@ export async function saveFile(name: string, text: string, type: string): Promis
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return true;
 }
 
 export function NumberInput(props: {

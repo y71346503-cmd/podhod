@@ -47,8 +47,12 @@ export function SettingsSheet({ settings, now, onClose }: { settings: Settings; 
         </div>
       </div>
 
-      <CalendarBlock settings={settings} now={now} />
-      <BackupBlock settings={settings} now={now} />
+      <div className="card">
+        <CalendarBlock settings={settings} now={now} />
+      </div>
+      <div className="card">
+        <BackupBlock settings={settings} now={now} />
+      </div>
 
       <div className="card">
         <p className="small">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkBackup, makeBackup } from './backup';
+import { backupDue, checkBackup, makeBackup } from './backup';
 import { googleCalendarUrl, icsFile } from './calendar';
 import { yerevanNow } from './dates';
 import { checkPlanCode, extractJson } from './planCode';
@@ -207,5 +207,11 @@ describe('копия данных', () => {
     expect(checkBackup('{').ok).toBe(false);
     expect(checkBackup('{"app":"other"}').ok).toBe(false);
     expect(checkBackup(JSON.stringify({ app: 'podhod', v: 1, tables: { settings: [] } })).ok).toBe(false);
+  });
+  it('напоминание о копии раз в месяц, «позже» откладывает', () => {
+    expect(backupDue({ startDate: '2026-12-01' }, '2026-12-21')).toBe(false);
+    expect(backupDue({ startDate: '2026-11-01' }, '2026-12-21')).toBe(true);
+    expect(backupDue({ startDate: '2026-01-01', lastBackupAt: '2026-12-01' }, '2026-12-21')).toBe(false);
+    expect(backupDue({ startDate: '2026-11-01', backupNagAfter: '2026-12-25' }, '2026-12-21')).toBe(false);
   });
 });

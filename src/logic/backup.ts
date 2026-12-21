@@ -51,3 +51,14 @@ export function checkBackup(text: string): BackupCheck {
 }
 
 export const backupFileName = (ymd: string) => `podhod-${ymd}.json`;
+
+/** Мягкое напоминание раз в месяц: копии давно не было и «позже» уже прошло. */
+export function backupDue(
+  s: { startDate: string; lastBackupAt?: string | null; backupNagAfter?: string | null },
+  today: string,
+): boolean {
+  if (s.backupNagAfter && s.backupNagAfter > today) return false;
+  const since = s.lastBackupAt ?? s.startDate;
+  const days = Math.round((Date.parse(today) - Date.parse(since)) / 86_400_000);
+  return days >= 30;
+}
