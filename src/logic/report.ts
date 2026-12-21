@@ -1,0 +1,113 @@
+// Отчёт для Claude за последние 4 недели. Без имени и без лишнего.
+import { addDays, formatDay, formatShort, WEEKDAYS, type YMD } from './dates';
+import { HOME, HOME_CODES, exName, isHome, type ExId } from './exercises';
+import { averageProtein, proteinRange, type FoodEntry } from './protein';
+import type { Feel, Pain, ProgramState, StrengthTest, Walk, WorkoutLog } from './program';
+
+export const CLAUDE_REQUEST =
+  'Разбери отчёт и скажи, что поменять. Верни также код изменений в формате: ' +
+  '{"v":1,"changes":[{"ex":"push","step":3,"sets":3}],"note":"почему"}. ' +
+  'Коды: push, pull, legs, shoulders, core. Ступени с 1, подходов от 1 до 4, не больше чем на одну ступень вверх.';
+
+export const FEEL_RU: Record<Feel, string> = { easy: 'легко', ok: 'нормально', hard: 'тяжело' };
+export const VERSION_RU = { full: 'полная', short: 'короткая', min: 'минимум' } as const;
+
+export interface Measure {
+  id?: number;
+  date: YMD;
+  chest?: number | null;
+  arm?: number | null;
+}
+
+export interface ReportInput {
+  today: YMD;
+  adult: boolean;
+  weightKg: number;
+  days: number[];
+  week: number;
+  gym: boolean | null;
+  hasBar: boolean;
+  state: ProgramState;
+  workouts: WorkoutLog[];
+  pains: Pain[];
+  walks: Walk[];
+  foods: FoodEntry[];
+  tests: StrengthTest[];
+  measures: Measure[];
+}
+
+function testLine(t: StrengthTest): string {
+  const parts = [`отжимания ${t.push}`, `приседания ${t.squat}`, `планка ${t.plank} с`];
+  if (t.pullups != null) parts.push(`подтягивания ${t.pullups}`);
+  return `${formatShort(t.date)}: ${parts.join(', ')}`;
+}
+
+function entryLine(e: WorkoutLog['entries'][number]): string {
+  const name = isHome(e.ex) ? `${e.ex} ст.${e.step ?? '?'}` : exName(e.ex);
+  const reps = e.sets
+    .map((s) => `${s.reps}${s.kg != null ? `×${s.kg}кг` : ''}${s.feel ? ` (${FEEL_RU[s.feel]})` : ''}`)
+    .join(', ');
+  return `${name}: ${reps || '—'}`;
+}
+
+export function buildReport(r: ReportInput): string {
+  const from = addDays(r.today, -27);
+  const ws = r.workouts.filter((w) => w.date >= from && w.date <= r.today).sort((a, b) => a.date.localeCompare(b.date));
+  const count = (v: string) => ws.filter((w) => w.version === v).length;
+  const range = proteinRange(r.weightKg, r.adult);
+  const prot = averageProtein(r.foods, from, r.today);
+  const out: string[] = [];
+
+  out.push(`Отчёт из приложения «Подход» за 4 недели (${formatShort(from)}–${formatShort(r.today)})`);
+  out.push('');
+  out.push('Цель: выглядеть накачаннее и стать сильнее. Новичок, травм и запретов врача нет.');
+  out.push(`Возраст: ${r.adult ? '18 или больше' : 'до 18'}. Вес: ${r.weightKg} кг.`);
+  out.push(`Дни тренировок: ${r.days.map((d) => WEEKDAYS[d - 1]).join(', ')}. Неделя программы: ${r.week}.`);
+  out.push(`Где: ${r.gym ? 'зал (тренировки А и Б по очереди)' : 'дома'}. Турник: ${r.hasBar ? 'есть' : 'нет'}.`);
+  out.push('');
+  out.push('Текущие ступени (код: ступень, подходы):');
+  for (const c of HOME_CODES) {
+    const s = r.state[c];
+    if (!s) continue;
+    out.push(`- ${c} (${HOME[c].area}): ${s.step} «${HOME[c].steps[s.step - 1]?.name ?? '?'}», подходов ${s.sets}`);
+  }
+  const gymStates = Object.entries(r.state).filter(([id]) => !isHome(id as ExId));
+  if (gymStates.length) {
+    out.push('Зал (рабочий вес):');
+    for (const [id, s] of gymStates) out.push(`- ${exName(id as ExId)}: ${s?.kg ?? '?'} кг, подходов ${s?.sets}`);
+  }
+  out.push('');
+  out.push(`Тренировок: ${ws.length} (полных ${count('full')}, коротких ${count('short')}, минимум ${count('min')}).`);
+  for (const w of ws) {
+    out.push(`- ${formatDay(w.date)}, ${VERSION_RU[w.version]}${w.gym ? ` (зал ${w.gym})` : ''}: ${w.entries.map(entryLine).join('; ')}`);
+    if (w.note) out.push(`  заметка: ${w.note}`);
+  }
+  out.push('');
+  const pains = r.pains.filter((p) => p.date >= from);
+  out.push(
+    pains.length
+      ? `Болело: ${pains.map((p) => `${isHome(p.ex) ? p.ex : exName(p.ex)} (${formatShort(p.date)})`).join(', ')}.`
+      : 'Болело: ничего не отмечено.',
+  );
+  const walks = r.walks.filter((w) => w.date >= from);
+  out.push(`Прогулки: ${walks.filter((w) => w.kind === 'walk').length}, походы: ${walks.filter((w) => w.kind === 'hike').length}.`);
+  out.push(
+    prot.days
+      ? `Белок: в среднем ${prot.avg} г в день (норма ${range[0]}–${range[1]} г), дней с записями: ${prot.days}.`
+      : `Белок: записей нет (норма ${range[0]}–${range[1]} г).`,
+  );
+  out.push('');
+  out.push(r.tests.length ? 'Тесты силы (до техники, без отказа):' : 'Тестов силы нет.');
+  for (const t of [...r.tests].sort((a, b) => a.date.localeCompare(b.date))) out.push(`- ${testLine(t)}`);
+  const ms = r.measures.filter((m) => m.chest != null || m.arm != null);
+  if (ms.length) {
+    out.push('Обхваты:');
+    for (const m of ms) out.push(`- ${formatShort(m.date)}: грудь ${m.chest ?? '—'} см, рука ${m.arm ?? '—'} см`);
+  }
+  out.push('');
+  out.push('Ступени по кодам:');
+  for (const c of HOME_CODES) out.push(`- ${c}: ${HOME[c].steps.map((s, i) => `${i + 1} ${s.name}`).join('; ')}`);
+  out.push('');
+  out.push(CLAUDE_REQUEST);
+  return out.join('\n');
+}
