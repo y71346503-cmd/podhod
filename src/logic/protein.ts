@@ -50,3 +50,7 @@ export function averageProtein(foods: FoodEntry[], from: YMD, to: YMD): { avg: n
 }
 
 export const last28 = (today: YMD) => ({ from: addDays(today, -27), to: today });
+
+export const PHOTO_PROMPT =
+  'Оцени примерно, сколько белка на этом фото, ответь одним числом в граммах и коротко почему';
+export const PHOTO_HINT = 'Вставь в Claude и приложи фото';

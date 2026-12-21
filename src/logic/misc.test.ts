@@ -3,7 +3,7 @@ import { checkBackup, makeBackup } from './backup';
 import { googleCalendarUrl, icsFile } from './calendar';
 import { yerevanNow } from './dates';
 import { checkPlanCode, extractJson } from './planCode';
-import { isOpenAt, mapsUrl, SEED_PLACES, SEED_PRODUCTS, suggest } from './places';
+import { isOpenAt, mapsUrl, openStatus, SEED_PLACES, SEED_PRODUCTS, suggest, suggestNow } from './places';
 import { averageProtein, eveningHint, proteinHeadline, proteinRange } from './protein';
 import { buildReport, CLAUDE_REQUEST } from './report';
 import { initialState } from './program';
@@ -58,6 +58,17 @@ describe('места и время в Ереване', () => {
   });
   it('ночью всё закрыто', () => {
     expect(suggest({ places: SEED_PLACES, products: SEED_PRODUCTS, minutes: 3 * 60, dayIndex: 0 })).toEqual([]);
+  });
+  it('ночью предлагает продукты, если есть дома', () => {
+    const s = suggestNow({ places: SEED_PLACES, products: SEED_PRODUCTS, minutes: 3 * 60, dayIndex: 0 });
+    expect(s).toHaveLength(3);
+    expect(s.every((x) => x.where === 'если есть дома')).toBe(true);
+    expect(s[0].protein).toBe(34);
+  });
+  it('статус места по часам', () => {
+    expect(openStatus({ open: '11:00', close: '22:00' }, 12 * 60).text).toBe('открыто до 22:00');
+    expect(openStatus({ open: '11:00', close: '22:00' }, 23 * 60)).toEqual({ open: false, text: 'закрыто, откроется в 11:00' });
+    expect(openStatus({ open: '', close: '22:00' }, 600).text).toBe('часы не указаны');
   });
   it('бюджет убирает то, что дороже остатка', () => {
     const places = SEED_PLACES.map((p) =>

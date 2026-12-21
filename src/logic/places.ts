@@ -153,3 +153,20 @@ export function suggest(inp: {
   for (const c of cafes.slice(2)) if (out.length < 3) out.push(c);
   return out.slice(0, 3);
 }
+
+/** «до 22:00» или «закрыто, с 11:00». */
+export function openStatus(p: Pick<Place, 'open' | 'close'>, minutes: number): { open: boolean; text: string } {
+  if (!validHM(p.open) || !validHM(p.close)) return { open: false, text: 'часы не указаны' };
+  if (hm(p.open) === hm(p.close)) return { open: true, text: 'круглосуточно' };
+  return isOpenAt(p, minutes) ? { open: true, text: `открыто до ${p.close}` } : { open: false, text: `закрыто, откроется в ${p.open}` };
+}
+
+/** Ночью, когда всё закрыто: что-то из продуктов, если есть дома. */
+export function suggestNow(inp: Parameters<typeof suggest>[0]): Suggestion[] {
+  const out = suggest(inp);
+  if (out.length) return out;
+  return [...inp.products]
+    .sort((a, b) => b.protein - a.protein)
+    .slice(0, 3)
+    .map((p) => ({ key: `home:${p.id}`, name: p.name, protein: p.protein, price: p.price, where: 'если есть дома' }));
+}
