@@ -11,7 +11,7 @@ registerSW({ immediate: true });
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ToastProvider>
-      {import.meta.env.DEV && (location.hash === '#gallery' || location.hash === '#card' || location.hash.startsWith('#one=')) ? <Gallery /> : <App />}
+      {import.meta.env.DEV && (location.hash === '#gallery' || location.hash === '#card' || location.hash === '#shots' || location.hash.startsWith('#one=')) ? <Gallery /> : <App />}
     </ToastProvider>
   </StrictMode>,
 );

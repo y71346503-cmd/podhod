@@ -4,6 +4,10 @@ import { Athlete } from './Athlete';
 import { ExerciseSheet } from './ExerciseSheet';
 
 export function Gallery() {
+  if (location.hash === '#shots') {
+    void import('../three/stage').then((m) => m.open());
+    return <div id="shots" style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }} />;
+  }
   if (location.hash === '#card') return <ExerciseSheet ex="push" step={2} onClose={() => {}} />;
   const one = /^#one=(\w+)/.exec(location.hash);
   if (one)

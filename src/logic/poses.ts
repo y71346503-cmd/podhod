@@ -16,7 +16,8 @@ export type Prop =
   /** Скамья зала; back — x спинки, если есть */
   | { k: 'bench'; x0: number; x1: number; h: number; back?: number }
   | { k: 'db'; hand: 0 | 1 }
-  | { k: 'pack'; hand: 0 | 1 | 'both' }
+  /** Рюкзак: на лямке под рукой, у груди или над головой между ладонями */
+  | { k: 'pack'; hand: 0 | 1 | 'both'; hold?: 'chest' | 'press' }
   | { k: 'pulldown' }
   | { k: 'cableRow' };
 
@@ -32,7 +33,7 @@ export interface Anim {
 
 // ---------- Мерки ----------
 const ANK = 3.5; // щиколотка над полом, стопа на полу
-const H = 49.5; // таз стоя
+const H = 50.2; // таз стоя
 const SH = H + BONE.shoulderAt; // плечо стоя
 /** От щиколотки до плеча, тело прямое */
 const BODY = BONE.thigh + BONE.shin + BONE.shoulderAt - 0.08;
@@ -161,22 +162,22 @@ const pullNeg: Anim = {
 };
 
 // ---------- Ноги ----------
-const squatTop = stand({ hand: both([6, 48]) });
+const squatTop = stand({ hand: both([6, 48]), elbow: [-1, -1] });
 const squatChair: Anim = {
   sec: 2.8,
   props: [{ k: 'chair', x: -17, back: -1 }],
-  frames: [squatTop, { hip: [-13, 31.5], spine: 52, head: 70, hand: both([31, 55]), foot: both([3, ANK], -2.5) }],
+  frames: [squatTop, { hip: [-13, 31.5], spine: 54, head: 74, hand: both([32, 53]), foot: both([3, ANK], -2.5), elbow: [-1, -1] }],
 };
 const squat: Anim = {
   sec: 2.8,
-  frames: [squatTop, { hip: [-15, 28], spine: 48, head: 68, hand: both([30, 50]), foot: both([3, ANK], -2.5) }],
+  frames: [squatTop, { hip: [-14.5, 28], spine: 52, head: 74, hand: both([31.5, 49]), foot: both([3, ANK], -2.5), elbow: [-1, -1] }],
 };
 const squatGoblet: Anim = {
   sec: 3,
-  props: [{ k: 'pack', hand: 'both' }],
+  props: [{ k: 'pack', hand: 'both', hold: 'chest' }],
   frames: [
-    stand({ hand: both([9, 66], -1) }),
-    { hip: [-13, 28.5], spine: 60, head: 75, hand: both(add(shoulderOf([-13, 28.5], 60), [8, -9]), -1), foot: both([3, ANK], -2.5) },
+    stand({ hand: both([12, 61], -1) }),
+    { hip: [-13, 28.5], spine: 60, head: 75, hand: both(add(shoulderOf([-13, 28.5], 60), [13, -11]), -1), foot: both([3, ANK], -2.5) },
   ],
 };
 
@@ -219,8 +220,8 @@ const splitSquat: Anim = {
 // ---------- Плечи ----------
 const pressStand: Anim = {
   sec: 2.6,
-  props: [{ k: 'pack', hand: 'both' }],
-  frames: [stand({ hand: both([9, 70], -1) }), stand({ hand: both([3, 105.5], -1), head: 92 })],
+  props: [{ k: 'pack', hand: 'both', hold: 'press' }],
+  frames: [stand({ hand: both([12, 68], -1) }), stand({ hand: both([3.5, 105], -1), head: 92 })],
 };
 const pike: Anim = {
   sec: 2.8,
@@ -272,8 +273,9 @@ const sidePlank: Anim = {
 };
 
 // ---------- Зал ----------
-function benchPose(hand: V, upperK: number): Pose {
+function benchPose(hand: V, upperK: number, spread: number): Pose {
   return {
+    spread,
     hip: [-18, 31],
     spine: 0,
     head: 0,
@@ -288,7 +290,8 @@ function benchPose(hand: V, upperK: number): Pose {
 const benchDb: Anim = {
   sec: 2.8,
   props: [{ k: 'bench', x0: -34, x1: 30, h: 25 }, { k: 'db', hand: 1 }, { k: 'db', hand: 0 }],
-  frames: [benchPose([9, 62], 1), benchPose([9, 40.5], 0.38)],
+  // Внизу предплечья отвесные, локти под гантелями.
+  frames: [benchPose([8, 61.6], 1, 11), benchPose([-0.5, 43.5], 0.55, 21)],
 };
 
 function pulldownPose(hand: V, upperK: number): Pose {
@@ -318,13 +321,13 @@ const lateral: Anim = {
   frames: [lateralPose(false), lateralPose(true)],
 };
 
-function seatedPressPose(hand: V, upperK: number): Pose {
-  return { hip: [-8, 30], spine: 92, hand: both(hand, -1, 0), foot: both([16, ANK], -2.5), elbow: [-1, -1], upperK };
+function seatedPressPose(hand: V, upperK: number, spread: number): Pose {
+  return { spread, hip: [-8, 30], spine: 92, hand: both(hand, -1, 0), foot: both([16, ANK], -2.5), elbow: [-1, -1], upperK };
 }
 const seatedPress: Anim = {
   sec: 2.6,
   props: [{ k: 'bench', x0: -18, x1: 6, h: 25, back: -17 }, { k: 'db', hand: 1 }, { k: 'db', hand: 0 }],
-  frames: [seatedPressPose([-6, 62], 0.62), seatedPressPose([-7, 86.5], 1)],
+  frames: [seatedPressPose([-5, 61.5], 0.62, 20.5), seatedPressPose([-7, 86.5], 1, 11)],
 };
 
 function cablePose(spine: number, hand: V): Pose {
@@ -422,10 +425,10 @@ function quadPose(bob: number): Pose {
 }
 const sQuad: Anim = { sec: 4, props: [{ k: 'wall', x: 28 }], frames: [quadPose(0), quadPose(-0.4)] };
 
-function hamPose(spine: number): Pose {
-  return { hip: [-8, 48.5], spine, head: spine - 8, hand: both([13, 22]), foot: both([3, ANK], -2.5) };
+function hamPose(spine: number, hand: V): Pose {
+  return { hip: [-8, 48.5], spine, head: spine - 8, hand: both(hand), foot: both([3, ANK], -2.5) };
 }
-const sHam: Anim = { sec: 4.4, frames: [hamPose(-42), hamPose(-47)] };
+const sHam: Anim = { sec: 4.4, frames: [hamPose(-34, [17, 6]), hamPose(-40, [15.5, 4])] };
 
 const sChest: Anim = {
   sec: 4.4,

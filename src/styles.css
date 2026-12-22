@@ -1071,6 +1071,9 @@ ul.mistakes li::marker { color: var(--muted); }
 .icon-btn:disabled { opacity: 0.3; }
 
 /* ---------- 3D-атлет ---------- */
+/* Тело собирается в фоне: атлет проявляется, когда готов первый кадр. */
+.athlete.a3d { opacity: 0; transition: opacity 0.25s ease-out; }
+.athlete.a3d[data-on] { opacity: 1; }
 .athlete.a3d.turn { touch-action: pan-y; cursor: grab; }
 .athlete.a3d.turn:active { cursor: grabbing; }
 .turn-hint { margin-top: -4px; text-align: center; }

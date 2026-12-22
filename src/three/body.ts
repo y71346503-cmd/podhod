@@ -40,7 +40,7 @@ export function ik3(root: P3, target: P3, l1: number, l2: number, pole: P3): { m
 }
 
 /** Полуширина плеч и таза в объёме, единицы скелета. */
-export const SH_Z = 9;
+export const SH_Z = 9.4;
 export const HIP_Z = 4.6;
 
 interface Cfg {
@@ -52,23 +52,34 @@ interface Cfg {
   elbowOut: boolean;
   /** Ракурс камеры по умолчанию, радианы от вида сбоку к виду спереди */
   yaw: number;
+  /** Наклон таза в градусах, если он не повторяет корпус */
+  pelvis: number | null;
+  /** Вид спереди: локоть назад, а кисть на столько впереди корпуса */
+  elbowBack: number;
+  /** Куда уходит локоть: вперёд, вверх, наружу. Без этого — сторона сгиба из 2D */
+  pole?: P3;
 }
 
-const DEF: Cfg = { handZ: SH_Z, footZ: 5.5, elbowOut: false, yaw: 0.6 };
+const DEF: Cfg = { handZ: 11, footZ: 5.5, elbowOut: false, yaw: 0.6, pelvis: null, elbowBack: 0 };
 const CFG: Partial<Record<AnimId, Partial<Cfg>>> = {
   rowTwo: { handZ: 5.5 },
-  squatGoblet: { handZ: 5, footZ: 8.5 },
-  pressStand: { handZ: 5.5, footZ: 6.5 },
+  squatGoblet: { handZ: 7.6, footZ: 8.5 },
+  pressStand: { handZ: 7.6, footZ: 6.5 },
   squat: { footZ: 8 },
   squatChair: { footZ: 8 },
   rdl: { handZ: 6.5 },
   curl: { handZ: 10.5 },
-  benchDb: { handZ: 12, elbowOut: true },
+  benchDb: { pole: [-4.7, -9.2, 6.1] },
   pulldown: { handZ: 15, elbowOut: true },
-  seatedPress: { handZ: 12.5, elbowOut: true },
-  pullup: { handZ: 12.5, elbowOut: true },
-  pullNeg: { handZ: 12.5, elbowOut: true },
+  seatedPress: { pole: [1.6, -12.8, 5.4] },
+  pullup: { handZ: 13.5, elbowOut: true },
+  pullNeg: { handZ: 13.5, elbowOut: true },
+  sChest: { handZ: 1.6 },
   cableRow: { handZ: 3.5 },
+  lateral: { elbowBack: 3.5 },
+  wSideBend: { pelvis: 90 },
+  plank: { handZ: 8.5 },
+  sChild: { handZ: 9 },
   wallPush: { yaw: 0.32 },
   sQuad: { yaw: 0.32 },
 };
@@ -86,6 +97,9 @@ export interface Body3 {
   up: P3;
   fwd: P3;
   lat: P3;
+  /** Таз: вверх и вперёд. Обычно как корпус, при наклоне в сторону остаётся ровным */
+  pup: P3;
+  pfwd: P3;
   /** Голова: вверх и вперёд (лицо) */
   hup: P3;
   hfwd: P3;
@@ -114,7 +128,8 @@ export function bodyAt(id: AnimId, phase: number): Body3 {
   const a = ANIMS[id];
   const front = a.view === 'front';
   const c = cfgOf(id);
-  const sk = solve(samplePose(a.frames, phase, a.mode, a.timing), front);
+  const pose = samplePose(a.frames, phase, a.mode, a.timing);
+  const sk = solve(pose, front);
   const hip = P(sk.hip);
   const neck = P(sk.neck);
   const head = P(sk.head);
@@ -123,23 +138,29 @@ export function bodyAt(id: AnimId, phase: number): Body3 {
   const lat = cross3(up, fwd);
   const hup = norm3(sub3(head, neck));
   const hfwd = ortho(fwd, hup);
-  const base = { hip, neck, head, up, fwd, lat, hup, hfwd };
+  const pup: P3 = c.pelvis === null ? up : norm3([Math.cos((c.pelvis * Math.PI) / 180), Math.sin((c.pelvis * Math.PI) / 180), 0]);
+  const base = { hip, neck, head, up, fwd, lat, hup, hfwd, pup, pfwd: ortho(fwd, pup) };
 
   if (front) {
-    // Вид спереди: 2D-скелет уже лежит во фронтальной плоскости, носки смотрят вперёд.
+    // Вид спереди: плечи и таз разнесены во фронтальной плоскости, носки смотрят вперёд.
+    // Колени сгибаются вперёд, а не в стороны: иначе ноги выходят колесом.
     const hj = two((i) => P(sk.hipJoint[i]));
-    const fd = two((i) => {
-      const out = ortho(sub3(hj[i], hip), up);
-      return norm3(add3([0, 0, 1], mul3(out, 0.3)));
-    });
+    const out = two((i) => ortho(sub3(hj[i], hip), up));
+    const fd = two((i) => norm3(add3([0, 0, 1], mul3(out[i], 0.3))));
+    const legs = two((i) => ik3(hj[i], P(sk.ankle[i]), BONE.thigh, BONE.shin, add3([0, 0, 1], mul3(out[i], 0.15))));
+    const sh = two((i) => P(sk.shoulder[i]));
+    // Махи: локоть чуть согнут и смотрит назад, гантель идёт немного впереди корпуса.
+    const arms = two((i) =>
+      c.elbowBack ? ik3(sh[i], P(sk.wrist[i], c.elbowBack), BONE.upper, BONE.fore, [0, 0, -1]) : { mid: P(sk.elbow[i]), end: P(sk.wrist[i]) },
+    );
     return {
       ...base,
-      sh: two((i) => P(sk.shoulder[i])),
-      el: two((i) => P(sk.elbow[i])),
-      wr: two((i) => P(sk.wrist[i])),
+      sh,
+      el: two((i) => arms[i].mid),
+      wr: two((i) => arms[i].end),
       hj,
-      kn: two((i) => P(sk.knee[i])),
-      an: two((i) => P(sk.ankle[i])),
+      kn: two((i) => legs[i].mid),
+      an: two((i) => legs[i].end),
       fd,
       fn: two((i) => ortho(up, fd[i])),
     };
@@ -153,8 +174,9 @@ export function bodyAt(id: AnimId, phase: number): Body3 {
   const hj = two((i) => P(sk.hip, zs[i] * HIP_Z));
   const arms = two((i) => {
     let pole = sub3(P(sk.elbow[i], zs[i] * SH_Z), sh[i]);
-    if (c.elbowOut) pole = add3(norm3(pole), [0, 0, zs[i] * 1.2]);
-    return ik3(sh[i], P(w2[i], zs[i] * c.handZ), BONE.upper, BONE.fore, pole);
+    if (c.pole) pole = [c.pole[0], c.pole[1], zs[i] * c.pole[2]];
+    else if (c.elbowOut) pole = add3(norm3(pole), [0, 0, zs[i] * 1.2]);
+    return ik3(sh[i], P(w2[i], zs[i] * (pose.spread ?? c.handZ)), BONE.upper, BONE.fore, pole);
   });
   const legs = two((i) => {
     let pole = sub3(P(sk.knee[i], zs[i] * HIP_Z), hj[i]);

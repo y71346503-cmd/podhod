@@ -463,14 +463,16 @@ function Athlete3D({ id, still = false, label, className = '', onFail }: Athlete
   useEffect(() => {
     let handle: { dispose(): void } | null = null;
     let dead = false;
-    import('../three/stage').then(
-      (m) => {
+    import('../three/stage')
+      .then(async (m) => {
+        const ok = await m.open();
         if (dead || !ref.current) return;
-        handle = m.mount(ref.current, { id, animate: !still && !reduceMotion(), interactive: !still, onFail: () => fail.current() });
+        if (ok) handle = m.mount(ref.current, { id, animate: !still && !reduceMotion(), interactive: !still, onFail: () => fail.current() });
         if (!handle) fail.current();
-      },
-      () => fail.current(),
-    );
+      })
+      .catch(() => {
+        if (!dead) fail.current();
+      });
     return () => {
       dead = true;
       handle?.dispose();

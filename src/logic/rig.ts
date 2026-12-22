@@ -14,7 +14,7 @@ export const BONE = {
   thigh: 24,
   shin: 23,
   foot: 9,
-  shoulderHalf: 9, // полуширина плеч (вид спереди)
+  shoulderHalf: 9.4, // полуширина плеч (вид спереди)
   hipHalf: 4.5, // полуширина таза (вид спереди)
 } as const;
 
@@ -38,6 +38,8 @@ export interface Pose {
   face?: number;
   /** Ракурс: плечо уходит к зрителю и выглядит короче (жим лёжа) */
   upperK?: number;
+  /** На каком расстоянии от середины тела кисти (объёмный вид), если оно меняется в движении */
+  spread?: number;
 }
 
 export interface Skeleton {
@@ -150,6 +152,7 @@ export function lerpPose(a: Pose, b: Pose, t: number): Pose {
     toe: a.toe || b.toe ? pair(a.toe, b.toe, [0, 0]) : undefined,
     face: a.face,
     upperK: lerp(a.upperK ?? 1, b.upperK ?? 1, t),
+    spread: a.spread !== undefined && b.spread !== undefined ? lerp(a.spread, b.spread, t) : undefined,
   };
 }
 

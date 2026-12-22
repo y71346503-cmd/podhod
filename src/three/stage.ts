@@ -4,12 +4,10 @@
 import {
   Box3,
   CanvasTexture,
-  Color,
   CylinderGeometry,
   DirectionalLight,
   Group,
   HemisphereLight,
-  Matrix4,
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
@@ -26,13 +24,13 @@ import {
 } from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { ANIMS, SAMPLES, type AnimId, type Prop } from '../logic/poses';
-import { BONE } from '../logic/rig';
-import { TECH, type Technique } from '../logic/technique';
-import { GRIP, GROUPS, buildAnatomy } from './anatomy';
 import { bodyAt, cfgOf, type Body3, type P3 } from './body';
+import { Figure, grips, makeBodyMat, setHot } from './figure';
+import { loadAnatomy } from './load';
+import type { Anatomy } from './parts';
 
 // ---------- Цвета ----------
-// Тело окрашено по вершинам (anatomy.ts), здесь — снаряды.
+// Цвета тела — в parts.ts, здесь снаряды.
 const LIGHT = {
   prop: '#b9a68e',
   prop2: '#9c8a73',
@@ -71,7 +69,6 @@ const Y = new Vector3(0, 1, 0);
 const Z = new Vector3(0, 0, 1);
 const V3 = (p: P3) => new Vector3(p[0], p[1], p[2]);
 const tmp = new Vector3();
-const m4 = new Matrix4();
 
 // ---------- Материалы ----------
 type Mats = Record<keyof Pal, MeshStandardMaterial>;
@@ -85,283 +82,11 @@ function makeMats(): Mats {
   return out;
 }
 
-/** Работающие мышцы: основные — ярко-красные, помощники — светлее. */
-const RED = new Color('#e3170f');
-const RED2 = new Color('#f4624f');
-const hot = { uMain: { value: new Array<number>(GROUPS.length).fill(0) }, uAlso: { value: new Array<number>(GROUPS.length).fill(0) }, uRed: { value: RED }, uRed2: { value: RED2 } };
-
-/** Какие мышцы подсветить в этом упражнении. У разминки и растяжки подсветки нет. */
-function setHot(id: AnimId) {
-  const t = (TECH as Partial<Record<string, Technique>>)[id];
-  GROUPS.forEach((g, i) => {
-    hot.uMain.value[i] = t?.main.includes(g) ? 1 : 0;
-    hot.uAlso.value[i] = t?.also.includes(g) ? 1 : 0;
-  });
-}
-
-/** Материал тела: цвет из вершин, красная подсветка по группе мышц и тонкие волокна рельефом. */
-function makeBodyMat(): MeshStandardMaterial {
-  const m = new MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0 });
-  m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, hot);
-    const n = GROUPS.length;
-    sh.vertexShader = sh.vertexShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-attribute float grp;
-attribute float mus;
-attribute float fib;
-uniform float uMain[${n}];
-uniform float uAlso[${n}];
-varying float vMain;
-varying float vAlso;
-varying float vMus;
-varying float vFib;`,
-      )
-      .replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-int gi = int(floor(grp + 0.5));
-vMain = gi >= 0 ? uMain[gi] * mus : 0.0;
-vAlso = gi >= 0 ? uAlso[gi] * mus : 0.0;
-vMus = mus;
-vFib = fib;`,
-      );
-    sh.fragmentShader = sh.fragmentShader
-      .replace(
-        '#include <common>',
-        `#include <common>
-uniform vec3 uRed;
-uniform vec3 uRed2;
-varying float vMain;
-varying float vAlso;
-varying float vMus;
-varying float vFib;
-vec3 fibreNormal(vec3 pos, vec3 n, vec2 dh, float fd) {
-  vec3 sx = dFdx(pos);
-  vec3 sy = dFdy(pos);
-  vec3 r1 = cross(sy, n);
-  vec3 r2 = cross(n, sx);
-  float det = dot(sx, r1) * fd;
-  vec3 gr = sign(det) * (dh.x * r1 + dh.y * r2);
-  return normalize(abs(det) * n - gr);
-}`,
-      )
-      .replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-diffuseColor.rgb = mix(diffuseColor.rgb, uRed2, clamp(vAlso, 0.0, 1.0) * 0.9);
-diffuseColor.rgb = mix(diffuseColor.rgb, uRed, clamp(vMain, 0.0, 1.0) * 0.95);
-// Волокна: полоски вдоль мышцы. На мелкой картинке плавно исчезают, чтобы не рябило.
-float fa = vFib * 13.0;
-float fFade = (1.0 - smoothstep(0.7, 2.2, fwidth(fa))) * vMus;
-float fLine = 0.6 * sin(fa) + 0.4 * sin(fa * 2.3 + 1.7);
-diffuseColor.rgb *= 1.0 + 0.075 * fLine * fFade;`,
-      )
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uRed * vMain * 0.22 + uRed2 * vAlso * 0.08;')
-      .replace(
-        '#include <normal_fragment_maps>',
-        `#include <normal_fragment_maps>
-float fh = 0.022 * fLine * fFade;
-normal = fibreNormal(-vViewPosition, normal, vec2(dFdx(fh), dFdy(fh)), faceDirection);`,
-      );
-  };
-  return m;
-}
-
 function mesh(g: BufferGeometry, m: Material): Mesh {
   const me = new Mesh(g, m);
   me.castShadow = true;
   me.receiveShadow = true;
   return me;
-}
-
-function basis(o: Object3D, x: P3, y: P3, z: P3) {
-  m4.makeBasis(V3(x), V3(y), V3(z));
-  o.quaternion.setFromRotationMatrix(m4);
-}
-
-/** Часть v поперёк единичной оси axis, умноженная на k. */
-function across(v: Vector3, axis: Vector3, k = 1): Vector3 {
-  return v.clone().addScaledVector(axis, -v.dot(axis)).multiplyScalar(k);
-}
-
-/** «Перёд» сегмента: сумма подсказок поперёк кости. Плавно меняется, не перескакивает. */
-function frontOf(dir: Vector3, hints: [Vector3, number][]): Vector3 {
-  const f = new Vector3();
-  for (const [v, k] of hints) f.add(across(v, dir, k));
-  if (f.lengthSq() < 1e-8) f.copy(across(Math.abs(dir.x) < 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 0, 1), dir));
-  return f.normalize();
-}
-
-/** Ставит сегмент: ось +Y по кости, +Z вперёд, +X наружу (для одной из сторон — зеркально). */
-function place(o: Object3D, at: Vector3, dir: Vector3, front: Vector3, mirror: boolean) {
-  const x = new Vector3().crossVectors(dir, front);
-  m4.makeBasis(x, dir, front);
-  o.position.copy(at);
-  o.quaternion.setFromRotationMatrix(m4);
-  o.scale.x = mirror ? -1 : 1;
-}
-
-/**
- * Как держит кисть: flat — ладонь на опоре, open — раскрытая у бедра, остальные — хват,
- * слово говорит, куда смотрит ладонь: fwd — вперёд, back — к себе, sup — к плечу, in — друг к другу, feet — к ногам, hip — к тазу.
- */
-type Hold = 'flat' | 'wall' | 'open' | 'fwd' | 'back' | 'sup' | 'in' | 'feet' | 'hip';
-const HOLD: Partial<Record<AnimId, Hold>> = {
-  pushIncline: 'flat',
-  pushKnee: 'flat',
-  pushFull: 'flat',
-  pushDecline: 'flat',
-  pike: 'flat',
-  pikeHigh: 'flat',
-  plank: 'flat',
-  sidePlank: 'flat',
-  sChild: 'flat',
-  wallPush: 'wall',
-  sQuad: 'wall',
-  rowTwo: 'in',
-  rowOne: 'in',
-  squatGoblet: 'in',
-  pressStand: 'in',
-  cableRow: 'in',
-  pullup: 'fwd',
-  pullNeg: 'fwd',
-  pulldown: 'fwd',
-  seatedPress: 'fwd',
-  benchDb: 'feet',
-  lateral: 'hip',
-  rdl: 'back',
-  curl: 'sup',
-};
-/** Высота опоры под ладонью. */
-const REST: Partial<Record<AnimId, number>> = { pushIncline: 42, pushKnee: 1.2, pushFull: 1.2, plank: 1.2, sidePlank: 1.2, sChild: 1.2 };
-
-/** Где сейчас рукоятка в каждой руке и куда она направлена: по ним ставятся снаряды. */
-const grips = [0, 1].map(() => ({ at: new Vector3(), axis: new Vector3(0, 0, 1) }));
-
-class Rig {
-  root = new Group();
-  private torso: Mesh;
-  private head: Mesh;
-  private neck: Mesh;
-  private upper: Mesh[] = [];
-  private fore: Mesh[] = [];
-  private thigh: Mesh[] = [];
-  private shin: Mesh[] = [];
-  private foot: Mesh[] = [];
-  private open: Mesh[] = [];
-  private fist: Mesh[] = [];
-
-  constructor(body: Material) {
-    const A = buildAnatomy();
-    this.torso = mesh(A.torso, body);
-    this.head = mesh(A.head, body);
-    this.neck = mesh(A.neck, body);
-    for (let i = 0; i < 2; i++) {
-      this.upper.push(mesh(A.upper, body));
-      this.fore.push(mesh(A.fore, body));
-      this.thigh.push(mesh(A.thigh, body));
-      this.shin.push(mesh(A.shin, body));
-      this.foot.push(mesh(A.foot, body));
-      this.open.push(mesh(A.handOpen, body));
-      this.fist.push(mesh(A.handFist, body));
-    }
-    this.root.add(this.torso, this.head, this.neck, ...this.upper, ...this.fore, ...this.thigh, ...this.shin, ...this.foot, ...this.open, ...this.fist);
-  }
-
-  pose(b: Body3, id: AnimId) {
-    // Вид спереди: там колени в 2D сгибаются вбок, поэтому «перёд» ноги берём только по носку.
-    const front = ANIMS[id].view === 'front';
-    this.torso.position.copy(V3(b.hip));
-    basis(this.torso, b.lat, b.up, b.fwd);
-    const hl = [b.hup[1] * b.hfwd[2] - b.hup[2] * b.hfwd[1], b.hup[2] * b.hfwd[0] - b.hup[0] * b.hfwd[2], b.hup[0] * b.hfwd[1] - b.hup[1] * b.hfwd[0]] as P3;
-    this.head.position.copy(V3(b.head));
-    basis(this.head, hl, b.hup, b.hfwd);
-    const up = V3(b.up);
-    const fwd = V3(b.fwd);
-    const lat = V3(b.lat);
-    const n0 = V3(b.neck).addScaledVector(up, -2);
-    const dn = V3(b.head).sub(n0).normalize();
-    place(this.neck, n0, dn, frontOf(dn, [[V3(b.hfwd), 1], [fwd, 0.3]]), false);
-    // Какая рука и нога на какой стороне тела: от этого зависит, где у них «наружу».
-    const chi = Math.sign(lat.dot(new Vector3().crossVectors(up, fwd))) || 1;
-    for (const i of [0, 1] as const) {
-      const j = 1 - i;
-      const sh = V3(b.sh[i]);
-      const el = V3(b.el[i]);
-      const wr = V3(b.wr[i]);
-      const inward = V3(b.sh[j]).sub(sh).normalize();
-      const armMirror = inward.dot(lat) * chi < 0;
-      const du = el.clone().sub(sh).normalize();
-      // Бицепс смотрит туда, куда сгибается локоть; у прямой руки — вперёд или к голове.
-      place(this.upper[i], sh, du, frontOf(du, [[wr.clone().sub(el), 1 / BONE.fore], [fwd, 0.4], [up, 0.4]]), armMirror);
-      const df = wr.clone().sub(el).normalize();
-      const foreFront = frontOf(df, [[sh.clone().sub(el), 1 / BONE.upper], [fwd, 0.4], [up, 0.4]]);
-      place(this.fore[i], el, df, foreFront, armMirror);
-      this.placeHand(i, id, b, wr, df, foreFront, inward, up, fwd);
-
-      const hj = V3(b.hj[i]);
-      const kn = V3(b.kn[i]);
-      const an = V3(b.an[i]);
-      const fd = V3(b.fd[i]);
-      const fn = V3(b.fn[i]);
-      const legMirror = hj.clone().sub(V3(b.hj[j])).dot(lat) * chi > 0;
-      const dt = kn.clone().sub(hj).normalize();
-      // Квадрицепс — с той стороны, куда выгибается колено; у прямой ноги — туда же, куда носок.
-      place(this.thigh[i], hj, dt, frontOf(dt, front ? [[fd, 1]] : [[kn.clone().sub(an), 1 / BONE.shin], [fd, 0.5]]), legMirror);
-      const ds = an.clone().sub(kn).normalize();
-      place(this.shin[i], kn, ds, frontOf(ds, front ? [[fd, 1], [fwd, 0.2]] : [[fd, 1], [kn.clone().sub(hj), 0.5 / BONE.thigh], [fwd, 0.2]]), legMirror);
-      place(this.foot[i], an.addScaledVector(fn, -1.1), fd, fn, legMirror);
-    }
-  }
-
-  private placeHand(i: 0 | 1, id: AnimId, b: Body3, wr: Vector3, df: Vector3, foreFront: Vector3, inward: Vector3, up: Vector3, fwd: Vector3) {
-    let hold = HOLD[id] ?? 'open';
-    // Свободная рука рядом с той, что на опоре: боковая планка, растяжка у стены.
-    if ((hold === 'flat' && wr.y > (REST[id] ?? 0) + 9) || (hold === 'wall' && wr.x < 18)) hold = 'open';
-    const y = df.clone();
-    let palm: Vector3;
-    if (hold === 'flat') {
-      palm = new Vector3(0, -1, 0);
-      // Ладонь лежит: пальцы вдоль предплечья, а если оно стоит отвесно — в сторону головы.
-      y.y = 0;
-      const u = up.clone().setY(0);
-      y.addScaledVector(u, 1.2).normalize();
-    } else if (hold === 'wall') {
-      palm = new Vector3(1, 0, 0);
-      y.set(0, 1, 0);
-    } else {
-      const hint: Record<Exclude<Hold, 'flat' | 'wall'>, Vector3> = {
-        open: V3(b.hip).sub(wr).normalize().addScaledVector(inward, 0.6),
-        hip: V3(b.hip).sub(wr),
-        fwd,
-        back: fwd.clone().negate(),
-        sup: foreFront,
-        in: inward,
-        feet: up.clone().negate(),
-      };
-      palm = frontOf(df, [[hint[hold].clone().normalize(), 1], [foreFront, 0.05]]);
-    }
-    // Большой палец: при ладони на опоре — внутрь, при хвате — вперёд или вверх.
-    const x = new Vector3().crossVectors(y, palm);
-    const thumb = hold === 'flat' || hold === 'wall' || hold === 'fwd' || hold === 'feet' || hold === 'back' ? inward : hold === 'sup' ? inward.clone().negate() : fwd.clone().addScaledVector(up, 0.6);
-    const mirror = x.dot(thumb) < 0;
-    const fist = hold !== 'flat' && hold !== 'wall' && hold !== 'open';
-    this.fist[i].visible = fist;
-    this.open[i].visible = !fist;
-    const at = wr.clone();
-    if (hold === 'flat') {
-      at.y = (REST[id] ?? 0) + 0.75;
-      at.addScaledVector(y, -1.1);
-    } else if (hold === 'wall') at.addScaledVector(y, -1.2);
-    else if (fist) at.addScaledVector(y, 1.9 - GRIP[1]).addScaledVector(palm, -GRIP[2] * 0.7);
-    else at.addScaledVector(y, -0.6);
-    place(fist ? this.fist[i] : this.open[i], at, y, palm, mirror);
-    grips[i].at.copy(at).addScaledVector(y, GRIP[1]).addScaledVector(palm, GRIP[2]);
-    grips[i].axis.copy(x);
-  }
 }
 
 // ---------- Снаряды ----------
@@ -432,8 +157,9 @@ function buildProp(p: Prop, m: Mats, g: Group, dyn: ((b: Body3) => void)[], fron
     }
     case 'bar': {
       g.add(zRod(p.x, p.y, 34, 1.4, m.iron2));
-      for (const z of [-28, 28]) g.add(rod(new Vector3(p.x, p.y, z), new Vector3(p.x, p.y + 10, z), 0.9, m.iron));
-      g.add(put(rbox(9, 3.5, 74, m.prop, 0.6), p.x, p.y + 10.75));
+      // Балка выше макушки в верхней точке подтягивания.
+      for (const z of [-28, 28]) g.add(rod(new Vector3(p.x, p.y, z), new Vector3(p.x, p.y + 20, z), 0.9, m.iron));
+      g.add(put(rbox(9, 3.5, 74, m.prop, 0.6), p.x, p.y + 21.75));
       return;
     }
     case 'bench': {
@@ -510,17 +236,13 @@ function buildProp(p: Prop, m: Mats, g: Group, dyn: ((b: Body3) => void)[], fron
       pack.add(put(rbox(9.2, 6, 2.4, m.pack2, 1), 0, -3.2, 4.2));
       pack.add(put(rbox(5, 2.4, 2, m.pack2, 0.9), 0, 8.6));
       g.add(pack);
+      // Рюкзак всегда висит отвесно: на лямке под рукой, а двумя ладонями — между ними.
+      const drop = p.hold === 'chest' ? 1 : p.hold === 'press' ? 3.5 : -10.5;
+      if (both) pack.rotation.y = Math.PI / 2;
       dyn.push((b) => {
         const hc = both ? handCenter(b, 0).add(handCenter(b, 1)).multiplyScalar(0.5) : handCenter(b, i);
-        const fd = V3(b.wr[i]).sub(V3(b.el[i])).normalize();
-        pack.position.copy(hc).addScaledVector(fd, 7.5);
-        const yv = fd.clone().negate();
-        // Двумя руками рюкзак держат широкой стороной поперёк тела, одной — вдоль.
-        const xv = both ? new Vector3(0, 0, 1) : new Vector3(1, 0, 0);
-        xv.addScaledVector(yv, -xv.dot(yv)).normalize();
-        const zv = new Vector3().crossVectors(xv, yv);
-        m4.makeBasis(xv, yv, zv);
-        pack.quaternion.setFromRotationMatrix(m4);
+        pack.position.copy(hc);
+        pack.position.y += drop;
       });
       return;
     }
@@ -540,8 +262,6 @@ interface Info {
 
 function frameInfo(id: AnimId, built: Built): Omit<Info, 'built'> {
   const box = new Box3();
-  const has = (k: Prop['k']) => (ANIMS[id].props ?? []).some((p) => p.k === k);
-  const handR = has('pack') ? 13 : has('db') ? 6 : 4;
   const s = new Vector3();
   const frame: [Vector3, number][] = [];
   for (let k = 0; k < SAMPLES; k++) {
@@ -553,7 +273,7 @@ function frameInfo(id: AnimId, built: Built): Omit<Info, 'built'> {
       ...[0, 1].flatMap((i): [P3, number][] => [
         [b.sh[i], 5],
         [b.el[i], 4],
-        [b.wr[i], handR],
+        [b.wr[i], 5.5],
         [b.kn[i], 5.5],
         [b.an[i], 5],
       ]),
@@ -564,13 +284,22 @@ function frameInfo(id: AnimId, built: Built): Omit<Info, 'built'> {
       frame.push([new Vector3(p[0], p[1], p[2]), r]);
     }
   }
-  built.group.updateMatrixWorld(true);
+  // Снаряды: неподвижные — один раз, а рюкзак и гантели — на всём пути, чтобы их не обрезало.
   const pb = new Box3();
-  for (const c of built.group.children) {
-    if (c.userData.noFrame) continue;
-    pb.setFromObject(c);
-    box.union(pb);
-    for (const x of [pb.min.x, pb.max.x]) for (const y of [pb.min.y, pb.max.y]) for (const z of [pb.min.z, pb.max.z]) frame.push([new Vector3(x, y, z), 0]);
+  const steps = built.dyn.length ? 8 : 1;
+  for (let k = 0; k < steps; k++) {
+    if (built.dyn.length) {
+      const b = bodyAt(id, k / steps);
+      rig.pose(b, id);
+      for (const f of built.dyn) f(b);
+    }
+    built.group.updateMatrixWorld(true);
+    for (const c of built.group.children) {
+      if (c.userData.noFrame) continue;
+      pb.setFromObject(c);
+      box.union(pb);
+      for (const x of [pb.min.x, pb.max.x]) for (const y of [pb.min.y, pb.max.y]) for (const z of [pb.min.z, pb.max.z]) frame.push([new Vector3(x, y, z), 0]);
+    }
   }
   // Пол под ногами тоже в кадре.
   for (const [p] of frame.slice()) if (p.y < 8) frame.push([new Vector3(p.x, -1.5, p.z), 0]);
@@ -596,16 +325,19 @@ interface View {
   w: number;
   h: number;
   dirty: boolean;
+  resize: () => void;
   onFail: () => void;
 }
 
 const FOV = 26;
 let failed = false;
 let ready = false;
+/** Система забрала память видеокарты (приложение долго было в фоне): ждём, вернёт ли. */
+let lost = 0;
 let renderer: WebGLRenderer;
 let scene: Scene;
 let camera: PerspectiveCamera;
-let rig: Rig;
+let rig: Figure;
 let mats: Mats;
 let key: DirectionalLight;
 let rim: DirectionalLight;
@@ -623,9 +355,14 @@ let raf = 0;
 
 const darkQuery = typeof matchMedia !== 'undefined' ? matchMedia('(prefers-color-scheme: dark)') : null;
 
-function init(): boolean {
-  if (ready) return true;
-  if (failed) return false;
+let opening: Promise<boolean> | null = null;
+/** Собрать тело и сцену. false — 3D на этом устройстве недоступно. */
+export function open(): Promise<boolean> {
+  opening ??= loadAnatomy().then(init, () => false);
+  return opening;
+}
+
+function init(body: Anatomy): boolean {
   try {
     renderer = new WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: 'low-power' });
   } catch {
@@ -638,13 +375,22 @@ function init(): boolean {
   renderer.shadowMap.type = PCFSoftShadowMap;
   renderer.domElement.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
-    failed = true;
-    for (const v of views) v.onFail();
+    clearTimeout(lost);
+    lost = window.setTimeout(() => {
+      failed = true;
+      for (const v of views) v.onFail();
+    }, 4000);
+  });
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    clearTimeout(lost);
+    lost = 0;
+    for (const v of views) v.dirty = true;
+    kick();
   });
   scene = new Scene();
   camera = new PerspectiveCamera(FOV, 1.5, 1, 2000);
   mats = makeMats();
-  rig = new Rig(makeBodyMat());
+  rig = new Figure(body, makeBodyMat());
   scene.add(rig.root);
 
   hemi = new HemisphereLight(0xffffff, 0xa39a8c, 2.0);
@@ -797,12 +543,39 @@ function draw(v: View, now: number) {
   renderer.render(scene, camera);
   v.ctx.clearRect(0, 0, v.w, v.h);
   v.ctx.drawImage(renderer.domElement, 0, rh - v.h, v.w, v.h, 0, 0, v.w, v.h);
+  // Первый кадр готов: стили плавно проявляют атлета.
+  v.canvas.dataset.on = '1';
+}
+
+// ---------- Бережный режим ----------
+// Если телефон не успевает рисовать, картинка становится проще и реже, зато движение ровное.
+let last = 0;
+let pace = 16;
+let counted = 0;
+let light = false;
+
+function watchPace(now: number) {
+  const dt = now - last;
+  last = now;
+  // Длинные паузы — это свёрнутое приложение или прокрутка, а не слабый телефон.
+  if (light || dt <= 0 || dt > 200) return;
+  pace += (dt - pace) * 0.05;
+  if (++counted < 90 || pace < 26) return;
+  light = true;
+  key.shadow.mapSize.set(512, 512);
+  key.shadow.map?.dispose();
+  key.shadow.map = null;
+  for (const v of views) v.resize();
 }
 
 function loop(now: number) {
   raf = 0;
-  if (failed) return;
+  if (failed || lost) return;
   let again = false;
+  if (light && now - last < 30) {
+    raf = requestAnimationFrame(loop);
+    return;
+  }
   for (const v of views) {
     if (!v.visible || v.w < 2 || v.h < 2) continue;
     if (v.animate) {
@@ -813,11 +586,51 @@ function loop(now: number) {
       v.dirty = false;
     }
   }
-  if (again) raf = requestAnimationFrame(loop);
+  if (!again) {
+    last = 0;
+    return;
+  }
+  if (last) watchPace(now);
+  last = now;
+  raf = requestAnimationFrame(loop);
 }
 
 function kick() {
   if (!raf) raf = requestAnimationFrame(loop);
+}
+
+if (import.meta.env.DEV) {
+  // Осмотр при разработке: один кадр в любой фазе, с любой стороны, с приближением к точке.
+  (window as unknown as Record<string, unknown>).__shot = (id: AnimId, phase: number, yaw: number | null, w: number, h: number, o: { el?: number; at?: P3; zoom?: number } = {}) => {
+    if (!ready) return null;
+    const info = infoOf(id);
+    applyTheme();
+    const b = bodyAt(id, phase);
+    rig.pose(b, id);
+    setHot(id);
+    for (const f of info.built.dyn) f(b);
+    show(id, info);
+    aim({ ...info, el: o.el ?? info.el }, yaw ?? info.yaw, w / h);
+    if (o.at) {
+      const dir = camera.position.clone();
+      const t = V3(o.at);
+      const D = dir.sub(info.center).normalize();
+      camera.position.copy(t).addScaledVector(D, (o.zoom ?? 40) / (2 * Math.tan((FOV * Math.PI) / 360)));
+      camera.lookAt(t);
+      camera.near = 1;
+      camera.updateProjectionMatrix();
+    }
+    if (w > rw || h > rh) renderer.setSize((rw = Math.max(rw, w)), (rh = Math.max(rh, h)), false);
+    renderer.setViewport(0, 0, w, h);
+    renderer.setScissor(0, 0, w, h);
+    renderer.setScissorTest(true);
+    renderer.render(scene, camera);
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    c.getContext('2d')!.drawImage(renderer.domElement, 0, rh - h, w, h, 0, 0, w, h);
+    return c;
+  };
 }
 
 export interface MountOpts {
@@ -829,18 +642,18 @@ export interface MountOpts {
   onFail: () => void;
 }
 
-/** Подключить canvas к общему рендеру. null — 3D на этом устройстве недоступно. */
+/** Подключить canvas к общему рендеру (после open). null — 3D на этом устройстве недоступно. */
 export function mount(canvas: HTMLCanvasElement, o: MountOpts): { dispose(): void } | null {
-  if (!init()) return null;
+  if (!ready || failed) return null;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   const info = infoOf(o.id);
-  const v: View = { canvas, ctx, id: o.id, animate: o.animate, yaw: info.yaw, t0: performance.now(), visible: true, w: 0, h: 0, dirty: true, onFail: o.onFail };
+  const v: View = { canvas, ctx, id: o.id, animate: o.animate, yaw: info.yaw, t0: performance.now(), visible: true, w: 0, h: 0, dirty: true, resize: () => size(), onFail: o.onFail };
   views.add(v);
 
   const size = () => {
     const r = canvas.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, light ? 1.4 : 2);
     const w = Math.min(1600, Math.round(r.width * dpr));
     const h = Math.min(1100, Math.round(r.height * dpr));
     if (w !== v.w || h !== v.h) {
