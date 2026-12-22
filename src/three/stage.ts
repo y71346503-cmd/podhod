@@ -11,7 +11,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
-  PCFSoftShadowMap,
+  PCFShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
   Scene,
@@ -401,7 +401,7 @@ function init(body: Anatomy): boolean {
   renderer.setPixelRatio(1);
   renderer.setClearColor(0x000000, 0);
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.shadowMap.type = PCFShadowMap;
   renderer.domElement.addEventListener('webglcontextlost', (e) => {
     e.preventDefault();
     clearTimeout(lost);
