@@ -492,10 +492,7 @@ export function Workout({ session }: { session: ActiveSession }) {
             <div key={l.ex} className="sum-line">
               <span className="grow stack" style={{ gap: 2 }}>
                 <span className="title">{l.name}</span>
-                <span className="small num">
-                  {l.values.join(', ')}
-                  {l.hold ? ' с' : ''}
-                </span>
+                <span className="small num">{l.text}</span>
               </span>
               {l.vs && <span className="vs">{l.vs}</span>}
             </div>

@@ -21,17 +21,27 @@ export const WORKOUTS: [string, string, string] = ['тренировка', 'тр
 
 export const isHold = (ex: ExId, step?: number) => isHome(ex) && !!stepDef(ex, step ?? 1).hold;
 
-/** «Отжимания: 12, 10» · «Планка 20 секунд: 25 с» · «Тяга: 10 × 20 кг» */
-export function setsLine(e: EntryLog): string {
-  const sets = e.sets.map((s) => `${s.reps}${isHold(e.ex, e.step) ? ' с' : ''}${s.kg != null ? ` × ${String(s.kg).replace('.', ',')} кг` : ''}`);
-  return `${exName(e.ex, e.step)}: ${sets.join(', ') || '—'}`;
+/** Неразрывный пробел: число не отрывается от «с» и «кг» при переносе строки. */
+const NB = '\u00a0';
+const kgText = (kg: number) => `${String(kg).replace('.', ',')}${NB}кг`;
+
+/** «12, 10» · «25, 20 с» · «8, 8, 8 по 12,5 кг», а с разным весом «8 × 10 кг, 8 × 12,5 кг» */
+export function setsText(e: EntryLog): string {
+  if (!e.sets.length) return '—';
+  const reps = e.sets.map((s) => s.reps).join(', ');
+  if (isHold(e.ex, e.step)) return `${reps}${NB}с`;
+  const kg = e.sets[0].kg;
+  if (e.sets.every((s) => s.kg === kg)) return kg ? `${reps} по${NB}${kgText(kg)}` : reps;
+  return e.sets.map((s) => (s.kg ? `${s.reps}${NB}×${NB}${kgText(s.kg)}` : `${s.reps}`)).join(', ');
 }
+
+/** «Отжимания: 12, 10» */
+export const setsLine = (e: EntryLog) => `${exName(e.ex, e.step)}: ${setsText(e)}`;
 
 export interface SummaryLine {
   ex: ExId;
   name: string;
-  values: number[];
-  hold: boolean;
+  text: string;
   /** Подпись сравнения; null — сравнивать не с чем или стало меньше (без упрёков) */
   vs: string | null;
 }
@@ -46,15 +56,14 @@ export interface Summary {
 }
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
-const kgText = (kg: number) => String(kg).replace('.', ',');
-
 function compare(e: EntryLog, prev: EntryLog | undefined): string | null {
   if (!prev) return 'первый раз';
   const hold = isHold(e.ex, e.step);
   if (isGym(e.ex)) {
     const kg = Math.max(0, ...e.sets.map((s) => s.kg ?? 0));
     const pkg = Math.max(0, ...prev.sets.map((s) => s.kg ?? 0));
-    if (kg > pkg && pkg > 0) return `+${kgText(Math.round((kg - pkg) * 10) / 10)} кг к прошлому разу`;
+    if (kg > pkg && pkg > 0) return `+${kgText(Math.round((kg - pkg) * 10) / 10)} к прошлому разу`;
+    if (kg < pkg) return null; // вес меньше — повторы сравнивать нечестно
   }
   if (isHome(e.ex) && (e.step ?? 1) > (prev.step ?? 1)) return 'новая ступень';
   if (isHome(e.ex) && (e.step ?? 1) < (prev.step ?? 1)) return null;
@@ -73,17 +82,17 @@ export function summarize(entries: EntryLog[], startedAt: number, minutes: numbe
     return {
       ex: e.ex,
       name: exName(e.ex, e.step),
-      values: e.sets.map((s) => s.reps),
-      hold: isHold(e.ex, e.step),
+      text: setsText(e),
       vs: compare(e, prev),
     };
   });
+  const amount = (hold: boolean) => sum(done.filter((e) => isHold(e.ex, e.step) === hold).flatMap((e) => e.sets.map((s) => s.reps)));
   return {
     minutes,
     exercises: done.length,
     sets: sum(done.map((e) => e.sets.length)),
-    reps: sum(lines.filter((l) => !l.hold).map((l) => sum(l.values))),
-    holdSec: sum(lines.filter((l) => l.hold).map((l) => sum(l.values))),
+    reps: amount(false),
+    holdSec: amount(true),
     lines,
   };
 }

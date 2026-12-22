@@ -497,6 +497,7 @@ textarea.input {
   font-weight: 600;
   color: var(--muted);
 }
+.badge::first-letter { text-transform: uppercase; }
 
 .note {
   background: var(--surface-2);

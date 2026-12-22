@@ -48,8 +48,19 @@ const jointsOf = (b: Body3): [P3, number][] => [
     [b.wr[i], 5.5],
     [b.kn[i], 5.5],
     [b.an[i], 5],
+    [[b.an[i][0] + b.fd[i][0] * TOE, b.an[i][1] + b.fd[i][1] * TOE, b.an[i][2] + b.fd[i][2] * TOE], 2.5],
   ]),
 ];
+/** От лодыжки до кончиков пальцев ноги */
+const TOE = 12;
+/** Самый дальний от запястья сустав пальцев каждой руки: рукам над головой нужно место и для кистей. */
+const fingersOf = (b: Body3): [P3, number][] =>
+  [0, 1].flatMap((i): [P3, number][] => {
+    const wr = V3(b.wr[i]);
+    const own = rig.skin.knuckles.filter((p) => p.distanceTo(wr) < p.distanceTo(V3(b.wr[1 - i])));
+    const far = own.sort((p, q) => q.distanceTo(wr) - p.distanceTo(wr))[0];
+    return far ? [[[far.x, far.y, far.z], 3]] : [];
+  });
 
 /** Миниатюра: самая узнаваемая поза. У отжиманий — верхняя, иначе видно только лежащего человека. */
 const THUMB_PHASE: Partial<Record<AnimId, number>> = { pushIncline: 0, pushKnee: 0, pushFull: 0, pushDecline: 0, pike: 0, pikeHigh: 0, lungeBack: 0.5 };
@@ -59,6 +70,7 @@ function thumbPts(id: AnimId, b: Body3, built: Built): [Vector3, number][] {
   let pts = thumbs.get(id);
   if (!pts) {
     pts = jointsOf(b).map(([p, r]): [Vector3, number] => [V3(p), r]);
+    for (const p of rig.skin.knuckles) pts.push([p, 3]);
     const box = new Box3();
     built.group.updateMatrixWorld(true);
     for (const c of built.group.children) {
@@ -77,7 +89,8 @@ function frameInfo(id: AnimId, built: Built): Omit<Info, 'built'> {
   const frame: [Vector3, number][] = [];
   for (let k = 0; k < SAMPLES; k++) {
     const b = bodyAt(id, k / SAMPLES);
-    for (const [p, r] of jointsOf(b)) {
+    rig.pose(b, id);
+    for (const [p, r] of [...jointsOf(b), ...fingersOf(b)]) {
       box.expandByPoint(s.set(p[0] - r, p[1] - r, p[2] - r));
       box.expandByPoint(s.set(p[0] + r, p[1] + r, p[2] + r));
       frame.push([new Vector3(p[0], p[1], p[2]), r]);

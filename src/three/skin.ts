@@ -169,6 +169,8 @@ const ONE = new Vector3(1, 1, 1);
 export class Skin {
   out = new Float32Array(BONES * 16);
   private grip: Record<Grasp, { q: Quaternion; at: Vector3; to: Vector3 }[]>[] = [];
+  /** Где сейчас суставы пальцев обеих рук — чтобы кадр не обрезал кисти. */
+  readonly knuckles: Vector3[] = [];
 
   constructor(fingers: Fingers) {
     for (const side of [0, 1]) this.grip.push({ flat: this.curl(side, fingers, 'flat'), open: this.curl(side, fingers, 'open'), fist: this.curl(side, fingers, 'fist'), cup: this.curl(side, fingers, 'cup') });
@@ -236,6 +238,7 @@ export class Skin {
     this.joint((k) => k, 0, STEPS.spine, chest, pelvis, O, hip);
     this.joint((k) => PELVIS + k, 0, STEPS.head, chest, frame(V3(b.hup), V3(b.hfwd)), BIND.neck, V3(b.neck));
     const qs: [Quaternion, Quaternion] = [ID, ID];
+    this.knuckles.length = 0;
     for (const i of [0, 1] as const) {
       const sh = V3(b.sh[i]);
       const el = V3(b.el[i]);
@@ -276,6 +279,7 @@ export class Skin {
       this.grip[side][at.grasp].forEach((g, n) => {
         const to = g.to.clone().sub(B.wr).applyQuaternion(h).add(wr);
         this.set(arm(ARM.hand + 1 + n), h.clone().multiply(g.q), g.at, to);
+        this.knuckles.push(to);
       });
 
       const hj = V3(b.hj[i]);

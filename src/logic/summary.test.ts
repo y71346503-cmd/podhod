@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkoutLog } from './program';
-import { monthGrid, plural, REPS, sayTarget, shiftMonth, summarize, totals } from './summary';
+import { monthGrid, plural, REPS, sayTarget, setsText, shiftMonth, summarize, totals } from './summary';
 
 const w = (ts: number, entries: WorkoutLog['entries'], min?: number): WorkoutLog => ({ date: '2026-12-01', ts, version: 'full', entries, min });
 
@@ -38,7 +38,19 @@ describe('итоги', () => {
   });
   it('зал: прибавка веса', () => {
     const s = summarize([{ ex: 'g_bench', sets: [{ reps: 10, kg: 12.5 }] }], 5000, 1, [w(1000, [{ ex: 'g_bench', sets: [{ reps: 10, kg: 10 }] }])]);
-    expect(s.lines[0].vs).toBe('+2,5 кг к прошлому разу');
+    expect(s.lines[0].vs).toBe('+2,5\u00a0кг к прошлому разу');
+  });
+  it('зал: вес меньше — повторы не сравниваем', () => {
+    const s = summarize([{ ex: 'g_bench', sets: [{ reps: 15, kg: 10 }] }], 5000, 1, [w(1000, [{ ex: 'g_bench', sets: [{ reps: 8, kg: 12.5 }] }])]);
+    expect(s.lines[0].vs).toBeNull();
+  });
+  it('подходы одной строкой', () => {
+    const plain = (e: Parameters<typeof setsText>[0]) => setsText(e).replaceAll('\u00a0', ' ');
+    expect(setsText({ ex: 'push', step: 3, sets: [{ reps: 12 }, { reps: 10 }] })).toBe('12, 10');
+    expect(plain({ ex: 'core', step: 2, sets: [{ reps: 30 }, { reps: 25 }] })).toBe('30, 25 с');
+    expect(plain({ ex: 'g_bench', sets: [{ reps: 8, kg: 12.5 }, { reps: 8, kg: 12.5 }] })).toBe('8, 8 по 12,5 кг');
+    expect(plain({ ex: 'g_bench', sets: [{ reps: 8, kg: 10 }, { reps: 8, kg: 12.5 }, { reps: 7 }] })).toBe('8 × 10 кг, 8 × 12,5 кг, 7');
+    expect(setsText({ ex: 'g_bench', sets: [] })).toBe('—');
   });
 });
 

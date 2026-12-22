@@ -88,6 +88,7 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
   );
 
   const todays = data.workouts.filter((w) => w.date === today);
+  const walkedToday = data.walks.some((w) => w.date === today);
   const showSore = !settings.sorenessShown && data.workouts.length > 0;
   const canTrain = status.kind === 'train' || (status.kind === 'rest' && makeUp);
 
@@ -100,6 +101,7 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
       .map((p) => (p.to ? p : { ...p, to: today }))
       .filter((p) => p.from !== p.to);
     await updateSettings({ pauses });
+    toast({ text: 'С возвращением!' });
   }
 
   return (
@@ -139,9 +141,9 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
           {todays.map((w, i) => (
             <div key={i} className="stack" style={{ gap: 4 }}>
               <span className="badge" style={{ alignSelf: 'flex-start' }}>{VERSION_RU[w.version]}</span>
-              <p className="small">
-                {w.entries.map((e) => setsLine(e)).join(' · ')}
-              </p>
+              {w.entries.map((e, k) => (
+                <p key={k} className="small num">{setsLine(e)}</p>
+              ))}
             </div>
           ))}
           {showSore && (
@@ -161,7 +163,7 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
           <h2>Сегодня отдых</h2>
           <p>
             {status.reason === 'after-full' ? 'Вчера была тренировка — мышцы растут на отдыхе. ' : ''}
-            Прогулка 20–30 минут — лучшее, что можно сделать сегодня.
+            {walkedToday ? 'Движение на сегодня есть. Дальше отдыхай.' : 'Прогулка 20–30 минут — лучшее, что можно сделать сегодня.'}
           </p>
           <WalkButtons today={today} data={data} />
           {status.canMakeUp && (

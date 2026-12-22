@@ -200,7 +200,10 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
                 <span className="title">{formatDay(w.date)}</span>
                 <span className="badge">{VERSION_RU[w.version]}{w.gym ? ` · зал ${w.gym}` : ''}</span>
               </div>
-              <div className="small num">{w.entries.map((e) => setsLine(e)).join(' · ') || 'без упражнений'}</div>
+              {w.entries.map((e, k) => (
+                <div key={k} className="small num">{setsLine(e)}</div>
+              ))}
+              {!w.entries.length && <div className="small">Без упражнений</div>}
               {w.note && <div className="small">Заметка: {w.note}</div>}
             </button>
           ))}
@@ -332,7 +335,9 @@ function TestSheet({ initial, today, hasBar, onClose }: { initial: StrengthTest 
   async function save() {
     if (v.push == null || v.squat == null || v.plank == null) return;
     const row = { push: v.push, squat: v.squat, plank: v.plank, pullups: bar ? v.pullups : null };
-    await db.tests.put(initial ? { ...initial, ...row } : { date: today, ...row });
+    // Второй тест за день заменяет первый: одна дата — одна запись.
+    const old = initial ?? (await db.tests.where('date').equals(today).last());
+    await db.tests.put({ date: today, ...old, ...row });
     toast({ text: initial ? 'Исправил' : 'Записал тест' });
     onClose();
   }
@@ -364,7 +369,9 @@ function MeasureSheet({ initial, today, last, onClose }: { initial: Measure | nu
   const ok = (chest != null || arm != null) && !badChest && !badArm;
 
   async function save() {
-    await db.measures.put(initial ? { ...initial, chest, arm } : { date: today, chest, arm });
+    // Замеры за день — одна запись: что не измерил сейчас, берём из утренней.
+    const old = initial ? null : await db.measures.where('date').equals(today).last();
+    await db.measures.put(initial ? { ...initial, chest, arm } : { ...old, date: today, chest: chest ?? old?.chest ?? null, arm: arm ?? old?.arm ?? null });
     toast({ text: initial ? 'Исправил' : 'Записал замеры' });
     onClose();
   }
