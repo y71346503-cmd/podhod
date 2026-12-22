@@ -3,14 +3,12 @@
 // и копируется в свой обычный canvas. Это бережёт батарею и память iPhone.
 import {
   Box3,
-  BufferGeometry,
   CanvasTexture,
+  Color,
   CylinderGeometry,
   DirectionalLight,
-  Float32BufferAttribute,
   Group,
   HemisphereLight,
-  LatheGeometry,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -18,30 +16,24 @@ import {
   PCFSoftShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
-  RepeatWrapping,
   Scene,
   ShadowMaterial,
-  SphereGeometry,
-  Vector2,
   Vector3,
   WebGLRenderer,
+  type BufferGeometry,
   type Material,
   type Object3D,
 } from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { ANIMS, SAMPLES, type AnimId, type Prop } from '../logic/poses';
 import { BONE } from '../logic/rig';
-import { LIMB, NECK_LEN, TB, TF, TORSO_GROW, TW, buildAnatomy, interp, type Prof } from './anatomy';
+import { TECH, type Technique } from '../logic/technique';
+import { GRIP, GROUPS, buildAnatomy } from './anatomy';
 import { bodyAt, cfgOf, type Body3, type P3 } from './body';
 
 // ---------- Цвета ----------
-// Мышцы окрашены по вершинам (anatomy.ts), здесь — основа под ними, голова и снаряды.
+// Тело окрашено по вершинам (anatomy.ts), здесь — снаряды.
 const LIGHT = {
-  cream: '#ece4cf',
-  skull: '#bab3dc',
-  face: '#dea3a5',
-  jaw: '#a9d2a4',
-  nose: '#e3a9a0',
   prop: '#b9a68e',
   prop2: '#9c8a73',
   iron: '#4a5057',
@@ -55,7 +47,6 @@ const LIGHT = {
 type Pal = typeof LIGHT;
 const DARK: Pal = {
   ...LIGHT,
-  cream: '#e2d9c2',
   prop: '#8b7b66',
   prop2: '#6f6252',
   iron: '#79828b',
@@ -65,11 +56,6 @@ const DARK: Pal = {
   wall: '#2c312e',
 };
 const ROUGH: Record<keyof Pal, [number, number]> = {
-  cream: [0.45, 0],
-  skull: [0.55, 0],
-  face: [0.6, 0],
-  jaw: [0.6, 0],
-  nose: [0.6, 0],
   prop: [0.7, 0],
   prop2: [0.7, 0],
   iron: [0.42, 0.35],
@@ -82,67 +68,10 @@ const ROUGH: Record<keyof Pal, [number, number]> = {
 };
 
 const Y = new Vector3(0, 1, 0);
+const Z = new Vector3(0, 0, 1);
 const V3 = (p: P3) => new Vector3(p[0], p[1], p[2]);
 const tmp = new Vector3();
 const m4 = new Matrix4();
-
-// ---------- Геометрия тела ----------
-/** Тело вращения вдоль +Y от 0 до len с круглыми концами: основа руки, ноги, шеи, стопа. */
-function limbGeo(len: number, prof: Prof, capStart = true, capEnd = true, seg = 22): LatheGeometry {
-  const pts: Vector2[] = [];
-  const r0 = prof[0][1];
-  const r1 = prof[prof.length - 1][1];
-  const N = 7;
-  if (capStart) for (let k = 0; k < N; k++) pts.push(new Vector2(r0 * Math.sin((k / N) * Math.PI * 0.5), -r0 * Math.cos((k / N) * Math.PI * 0.5)));
-  for (let k = 0; k <= 16; k++) {
-    const t = k / 16;
-    pts.push(new Vector2(interp(prof, t), t * len));
-  }
-  if (capEnd) for (let k = 1; k <= N; k++) pts.push(new Vector2(r1 * Math.cos((k / N) * Math.PI * 0.5), len + r1 * Math.sin((k / N) * Math.PI * 0.5)));
-  return new LatheGeometry(pts, seg);
-}
-
-/** Корпус (или его часть от t0 до t1) с эллиптическим сечением и куполом на закрытом конце. */
-function torsoGeo(t0: number, t1: number, grow: number, closeBottom: boolean, closeTop: boolean): BufferGeometry {
-  const SEG = 30;
-  const rings: { y: number; w: number; f: number; b: number }[] = [];
-  const at = (t: number, k = 1, dy = 0) => ({
-    y: t * BONE.spine + dy,
-    w: (interp(TW, t) + grow) * k,
-    f: (interp(TF, t) + grow) * k,
-    b: (interp(TB, t) + grow) * k,
-  });
-  if (closeBottom) for (const a of [1, 0.85, 0.6, 0.3]) rings.push(at(t0, Math.cos(a * Math.PI * 0.5), -Math.sin(a * Math.PI * 0.5) * 3.2));
-  const STEPS = 28;
-  for (let k = 0; k <= STEPS; k++) rings.push(at(t0 + ((t1 - t0) * k) / STEPS));
-  if (closeTop) for (const a of [0.3, 0.6, 0.85, 1]) rings.push(at(t1, Math.cos(a * Math.PI * 0.5), Math.sin(a * Math.PI * 0.5) * 1.6));
-  const pos: number[] = [];
-  for (const r of rings) {
-    for (let j = 0; j < SEG; j++) {
-      const th = (j / SEG) * Math.PI * 2;
-      const c = Math.cos(th);
-      const s = Math.sin(th);
-      const x = r.w * Math.sign(c) * Math.abs(c) ** 0.88;
-      const z = (s >= 0 ? r.f : r.b) * s;
-      pos.push(x, r.y, z);
-    }
-  }
-  const idx: number[] = [];
-  for (let i = 0; i < rings.length - 1; i++) {
-    for (let j = 0; j < SEG; j++) {
-      const a = i * SEG + j;
-      const b = (i + 1) * SEG + j;
-      const c = i * SEG + ((j + 1) % SEG);
-      const d = (i + 1) * SEG + ((j + 1) % SEG);
-      idx.push(a, c, b, b, c, d);
-    }
-  }
-  const g = new BufferGeometry();
-  g.setAttribute('position', new Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
 
 // ---------- Материалы ----------
 type Mats = Record<keyof Pal, MeshStandardMaterial>;
@@ -156,34 +85,89 @@ function makeMats(): Mats {
   return out;
 }
 
-/** Тонкие волокна на мышцах: светлые и тёмные полоски вдоль мышцы, бесшовно повторяются. */
-function fiberTexture(): CanvasTexture | null {
-  const S = 128;
-  const c = document.createElement('canvas');
-  c.width = c.height = S;
-  const g = c.getContext('2d');
-  if (!g) return null;
-  const img = g.createImageData(S, S);
-  const T = Math.PI * 2;
-  for (let y = 0; y < S; y++) {
-    for (let x = 0; x < S; x++) {
-      const wob = 0.9 * Math.sin((T * 2 * y) / S + (T * 3 * x) / S);
-      const line = 0.5 + 0.5 * Math.sin((T * 18 * x) / S + wob);
-      const v = 255 * (0.25 + 0.6 * line ** 1.5 * (0.85 + 0.15 * Math.sin((T * 7 * y) / S + (T * 5 * x) / S)));
-      const i = (y * S + x) * 4;
-      img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
-      img.data[i + 3] = 255;
-    }
-  }
-  g.putImageData(img, 0, 0);
-  const t = new CanvasTexture(c);
-  t.wrapS = t.wrapT = RepeatWrapping;
-  return t;
+/** Работающие мышцы: основные — ярко-красные, помощники — светлее. */
+const RED = new Color('#e3170f');
+const RED2 = new Color('#f4624f');
+const hot = { uMain: { value: new Array<number>(GROUPS.length).fill(0) }, uAlso: { value: new Array<number>(GROUPS.length).fill(0) }, uRed: { value: RED }, uRed2: { value: RED2 } };
+
+/** Какие мышцы подсветить в этом упражнении. У разминки и растяжки подсветки нет. */
+function setHot(id: AnimId) {
+  const t = (TECH as Partial<Record<string, Technique>>)[id];
+  GROUPS.forEach((g, i) => {
+    hot.uMain.value[i] = t?.main.includes(g) ? 1 : 0;
+    hot.uAlso.value[i] = t?.also.includes(g) ? 1 : 0;
+  });
 }
 
-/** Материал мышц: цвет из вершин, тонкие волокна рельефом. */
-function makeMuscleMat(bump: CanvasTexture | null): MeshStandardMaterial {
-  return new MeshStandardMaterial({ vertexColors: true, roughness: 0.58, metalness: 0, bumpMap: bump, bumpScale: 0.9 });
+/** Материал тела: цвет из вершин, красная подсветка по группе мышц и тонкие волокна рельефом. */
+function makeBodyMat(): MeshStandardMaterial {
+  const m = new MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0 });
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, hot);
+    const n = GROUPS.length;
+    sh.vertexShader = sh.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+attribute float grp;
+attribute float mus;
+attribute float fib;
+uniform float uMain[${n}];
+uniform float uAlso[${n}];
+varying float vMain;
+varying float vAlso;
+varying float vMus;
+varying float vFib;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+int gi = int(floor(grp + 0.5));
+vMain = gi >= 0 ? uMain[gi] * mus : 0.0;
+vAlso = gi >= 0 ? uAlso[gi] * mus : 0.0;
+vMus = mus;
+vFib = fib;`,
+      );
+    sh.fragmentShader = sh.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform vec3 uRed;
+uniform vec3 uRed2;
+varying float vMain;
+varying float vAlso;
+varying float vMus;
+varying float vFib;
+vec3 fibreNormal(vec3 pos, vec3 n, vec2 dh, float fd) {
+  vec3 sx = dFdx(pos);
+  vec3 sy = dFdy(pos);
+  vec3 r1 = cross(sy, n);
+  vec3 r2 = cross(n, sx);
+  float det = dot(sx, r1) * fd;
+  vec3 gr = sign(det) * (dh.x * r1 + dh.y * r2);
+  return normalize(abs(det) * n - gr);
+}`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+diffuseColor.rgb = mix(diffuseColor.rgb, uRed2, clamp(vAlso, 0.0, 1.0) * 0.9);
+diffuseColor.rgb = mix(diffuseColor.rgb, uRed, clamp(vMain, 0.0, 1.0) * 0.95);
+// Волокна: полоски вдоль мышцы. На мелкой картинке плавно исчезают, чтобы не рябило.
+float fa = vFib * 13.0;
+float fFade = (1.0 - smoothstep(0.7, 2.2, fwidth(fa))) * vMus;
+float fLine = 0.6 * sin(fa) + 0.4 * sin(fa * 2.3 + 1.7);
+diffuseColor.rgb *= 1.0 + 0.075 * fLine * fFade;`,
+      )
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uRed * vMain * 0.22 + uRed2 * vAlso * 0.08;')
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+float fh = 0.022 * fLine * fFade;
+normal = fibreNormal(-vViewPosition, normal, vec2(dFdx(fh), dFdy(fh)), faceDirection);`,
+      );
+  };
+  return m;
 }
 
 function mesh(g: BufferGeometry, m: Material): Mesh {
@@ -220,70 +204,76 @@ function place(o: Object3D, at: Vector3, dir: Vector3, front: Vector3, mirror: b
   o.scale.x = mirror ? -1 : 1;
 }
 
+/**
+ * Как держит кисть: flat — ладонь на опоре, open — раскрытая у бедра, остальные — хват,
+ * слово говорит, куда смотрит ладонь: fwd — вперёд, back — к себе, sup — к плечу, in — друг к другу, feet — к ногам, hip — к тазу.
+ */
+type Hold = 'flat' | 'wall' | 'open' | 'fwd' | 'back' | 'sup' | 'in' | 'feet' | 'hip';
+const HOLD: Partial<Record<AnimId, Hold>> = {
+  pushIncline: 'flat',
+  pushKnee: 'flat',
+  pushFull: 'flat',
+  pushDecline: 'flat',
+  pike: 'flat',
+  pikeHigh: 'flat',
+  plank: 'flat',
+  sidePlank: 'flat',
+  sChild: 'flat',
+  wallPush: 'wall',
+  sQuad: 'wall',
+  rowTwo: 'in',
+  rowOne: 'in',
+  squatGoblet: 'in',
+  pressStand: 'in',
+  cableRow: 'in',
+  pullup: 'fwd',
+  pullNeg: 'fwd',
+  pulldown: 'fwd',
+  seatedPress: 'fwd',
+  benchDb: 'feet',
+  lateral: 'hip',
+  rdl: 'back',
+  curl: 'sup',
+};
+/** Высота опоры под ладонью. */
+const REST: Partial<Record<AnimId, number>> = { pushIncline: 42, pushKnee: 1.2, pushFull: 1.2, plank: 1.2, sidePlank: 1.2, sChild: 1.2 };
+
+/** Где сейчас рукоятка в каждой руке и куда она направлена: по ним ставятся снаряды. */
+const grips = [0, 1].map(() => ({ at: new Vector3(), axis: new Vector3(0, 0, 1) }));
+
 class Rig {
   root = new Group();
-  private torso = new Group();
-  private head = new Group();
-  private neck = new Group();
-  private upper: Group[] = [];
-  private fore: Group[] = [];
-  private thigh: Group[] = [];
-  private shin: Group[] = [];
-  private hand: Mesh[] = [];
+  private torso: Mesh;
+  private head: Mesh;
+  private neck: Mesh;
+  private upper: Mesh[] = [];
+  private fore: Mesh[] = [];
+  private thigh: Mesh[] = [];
+  private shin: Mesh[] = [];
   private foot: Mesh[] = [];
+  private open: Mesh[] = [];
+  private fist: Mesh[] = [];
 
-  constructor(m: Mats, muscle: Material) {
+  constructor(body: Material) {
     const A = buildAnatomy();
-    const seg = (base: BufferGeometry, muscles: BufferGeometry) => {
-      const g = new Group();
-      g.add(mesh(base, m.cream), mesh(muscles, muscle));
-      return g;
-    };
-    this.torso.add(mesh(torsoGeo(-0.16, 1, TORSO_GROW, true, true), m.cream), mesh(A.torso, muscle));
-    const neck = seg(limbGeo(NECK_LEN, LIMB.neck), A.neck);
-    this.neck.add(...neck.children);
-    const gUpper = limbGeo(BONE.upper, LIMB.upper);
-    const gFore = limbGeo(BONE.fore, LIMB.fore);
-    const gThigh = limbGeo(BONE.thigh, LIMB.thigh);
-    const gShin = limbGeo(BONE.shin, LIMB.shin);
-    const gFoot = limbGeo(10.5, [[0, 2.5], [0.3, 2.75], [0.75, 2.85], [1, 2.35]]);
-    const gBall = new SphereGeometry(1, 24, 16);
+    this.torso = mesh(A.torso, body);
+    this.head = mesh(A.head, body);
+    this.neck = mesh(A.neck, body);
     for (let i = 0; i < 2; i++) {
-      this.upper.push(seg(gUpper, A.upper));
-      this.fore.push(seg(gFore, A.fore));
-      this.thigh.push(seg(gThigh, A.thigh));
-      this.shin.push(seg(gShin, A.shin));
-      const h = mesh(gBall, m.cream);
-      h.scale.set(1.8, 2.5, 1.45);
-      this.hand.push(h);
-      const f = mesh(gFoot, m.cream);
-      f.scale.set(0.8, 0.95, 0.7);
-      this.foot.push(f);
+      this.upper.push(mesh(A.upper, body));
+      this.fore.push(mesh(A.fore, body));
+      this.thigh.push(mesh(A.thigh, body));
+      this.shin.push(mesh(A.shin, body));
+      this.foot.push(mesh(A.foot, body));
+      this.open.push(mesh(A.handOpen, body));
+      this.fist.push(mesh(A.handFist, body));
     }
-    // Голова как у учебной модели: гладкий череп, лицо, жевательные мышцы, без волос.
-    const part = (mat: Material, sx: number, sy: number, sz: number, x: number, y: number, z: number) => {
-      const p = mesh(gBall, mat);
-      p.scale.set(sx, sy, sz);
-      p.position.set(x, y, z);
-      return p;
-    };
-    this.head.add(
-      part(m.skull, 5.6, 6.5, 6.2, 0, 0.3, -0.3),
-      part(m.face, 4.5, 5.2, 4.3, 0, -1.4, 2.2),
-      part(m.cream, 3.4, 0.75, 1.6, 0, 1.15, 4.75),
-      ...[-1, 1].flatMap((s) => [
-        part(m.jaw, 0.9, 2.0, 1.8, s * 3.6, -3.3, 2.6),
-        part(m.cream, 0.85, 0.7, 0.55, s * 1.75, 0.15, 5.65),
-        part(m.cream, 0.65, 1.45, 1.05, s * 5.5, -0.6, -0.4),
-      ]),
-      part(m.nose, 0.85, 1.35, 1.0, 0, -0.9, 6.2),
-      part(m.nose, 1.5, 0.45, 0.6, 0, -3.3, 5.75),
-    );
-    this.root.add(this.torso, this.head, this.neck, ...this.upper, ...this.fore, ...this.hand, ...this.thigh, ...this.shin, ...this.foot);
+    this.root.add(this.torso, this.head, this.neck, ...this.upper, ...this.fore, ...this.thigh, ...this.shin, ...this.foot, ...this.open, ...this.fist);
   }
 
-  /** front — вид спереди: там колени в 2D сгибаются вбок, поэтому «перёд» ноги берём только по носку. */
-  pose(b: Body3, front = false) {
+  pose(b: Body3, id: AnimId) {
+    // Вид спереди: там колени в 2D сгибаются вбок, поэтому «перёд» ноги берём только по носку.
+    const front = ANIMS[id].view === 'front';
     this.torso.position.copy(V3(b.hip));
     basis(this.torso, b.lat, b.up, b.fwd);
     const hl = [b.hup[1] * b.hfwd[2] - b.hup[2] * b.hfwd[1], b.hup[2] * b.hfwd[0] - b.hup[0] * b.hfwd[2], b.hup[0] * b.hfwd[1] - b.hup[1] * b.hfwd[0]] as P3;
@@ -302,32 +292,75 @@ class Rig {
       const sh = V3(b.sh[i]);
       const el = V3(b.el[i]);
       const wr = V3(b.wr[i]);
-      const armMirror = sh.clone().sub(V3(b.sh[j])).dot(lat) * chi > 0;
+      const inward = V3(b.sh[j]).sub(sh).normalize();
+      const armMirror = inward.dot(lat) * chi < 0;
       const du = el.clone().sub(sh).normalize();
       // Бицепс смотрит туда, куда сгибается локоть; у прямой руки — вперёд или к голове.
       place(this.upper[i], sh, du, frontOf(du, [[wr.clone().sub(el), 1 / BONE.fore], [fwd, 0.4], [up, 0.4]]), armMirror);
       const df = wr.clone().sub(el).normalize();
-      place(this.fore[i], el, df, frontOf(df, [[sh.clone().sub(el), 1 / BONE.upper], [fwd, 0.4], [up, 0.4]]), armMirror);
-      this.hand[i].position.copy(wr).addScaledVector(df, 1.7);
-      this.hand[i].quaternion.setFromUnitVectors(Y, df);
+      const foreFront = frontOf(df, [[sh.clone().sub(el), 1 / BONE.upper], [fwd, 0.4], [up, 0.4]]);
+      place(this.fore[i], el, df, foreFront, armMirror);
+      this.placeHand(i, id, b, wr, df, foreFront, inward, up, fwd);
 
       const hj = V3(b.hj[i]);
       const kn = V3(b.kn[i]);
       const an = V3(b.an[i]);
       const fd = V3(b.fd[i]);
+      const fn = V3(b.fn[i]);
       const legMirror = hj.clone().sub(V3(b.hj[j])).dot(lat) * chi > 0;
       const dt = kn.clone().sub(hj).normalize();
       // Квадрицепс — с той стороны, куда выгибается колено; у прямой ноги — туда же, куда носок.
       place(this.thigh[i], hj, dt, frontOf(dt, front ? [[fd, 1]] : [[kn.clone().sub(an), 1 / BONE.shin], [fd, 0.5]]), legMirror);
       const ds = an.clone().sub(kn).normalize();
       place(this.shin[i], kn, ds, frontOf(ds, front ? [[fd, 1], [fwd, 0.2]] : [[fd, 1], [kn.clone().sub(hj), 0.5 / BONE.thigh], [fwd, 0.2]]), legMirror);
-
-      const f = b.fd[i];
-      const n = b.fn[i];
-      const x: P3 = [f[1] * n[2] - f[2] * n[1], f[2] * n[0] - f[0] * n[2], f[0] * n[1] - f[1] * n[0]];
-      this.foot[i].position.copy(an).addScaledVector(V3(f), -2.4).addScaledVector(V3(n), -1.1);
-      basis(this.foot[i], x, f, n);
+      place(this.foot[i], an.addScaledVector(fn, -1.1), fd, fn, legMirror);
     }
+  }
+
+  private placeHand(i: 0 | 1, id: AnimId, b: Body3, wr: Vector3, df: Vector3, foreFront: Vector3, inward: Vector3, up: Vector3, fwd: Vector3) {
+    let hold = HOLD[id] ?? 'open';
+    // Свободная рука рядом с той, что на опоре: боковая планка, растяжка у стены.
+    if ((hold === 'flat' && wr.y > (REST[id] ?? 0) + 9) || (hold === 'wall' && wr.x < 18)) hold = 'open';
+    const y = df.clone();
+    let palm: Vector3;
+    if (hold === 'flat') {
+      palm = new Vector3(0, -1, 0);
+      // Ладонь лежит: пальцы вдоль предплечья, а если оно стоит отвесно — в сторону головы.
+      y.y = 0;
+      const u = up.clone().setY(0);
+      y.addScaledVector(u, 1.2).normalize();
+    } else if (hold === 'wall') {
+      palm = new Vector3(1, 0, 0);
+      y.set(0, 1, 0);
+    } else {
+      const hint: Record<Exclude<Hold, 'flat' | 'wall'>, Vector3> = {
+        open: V3(b.hip).sub(wr).normalize().addScaledVector(inward, 0.6),
+        hip: V3(b.hip).sub(wr),
+        fwd,
+        back: fwd.clone().negate(),
+        sup: foreFront,
+        in: inward,
+        feet: up.clone().negate(),
+      };
+      palm = frontOf(df, [[hint[hold].clone().normalize(), 1], [foreFront, 0.05]]);
+    }
+    // Большой палец: при ладони на опоре — внутрь, при хвате — вперёд или вверх.
+    const x = new Vector3().crossVectors(y, palm);
+    const thumb = hold === 'flat' || hold === 'wall' || hold === 'fwd' || hold === 'feet' || hold === 'back' ? inward : hold === 'sup' ? inward.clone().negate() : fwd.clone().addScaledVector(up, 0.6);
+    const mirror = x.dot(thumb) < 0;
+    const fist = hold !== 'flat' && hold !== 'wall' && hold !== 'open';
+    this.fist[i].visible = fist;
+    this.open[i].visible = !fist;
+    const at = wr.clone();
+    if (hold === 'flat') {
+      at.y = (REST[id] ?? 0) + 0.75;
+      at.addScaledVector(y, -1.1);
+    } else if (hold === 'wall') at.addScaledVector(y, -1.2);
+    else if (fist) at.addScaledVector(y, 1.9 - GRIP[1]).addScaledVector(palm, -GRIP[2] * 0.7);
+    else at.addScaledVector(y, -0.6);
+    place(fist ? this.fist[i] : this.open[i], at, y, palm, mirror);
+    grips[i].at.copy(at).addScaledVector(y, GRIP[1]).addScaledVector(palm, GRIP[2]);
+    grips[i].axis.copy(x);
   }
 }
 
@@ -354,11 +387,7 @@ function placeRod(me: Object3D, a: Vector3, b: Vector3, r: number) {
 }
 const zRod = (x: number, y: number, half: number, r: number, m: Material) => rod(new Vector3(x, y, -half), new Vector3(x, y, half), r, m);
 
-function handCenter(b: Body3, i: 0 | 1): Vector3 {
-  const wr = V3(b.wr[i]);
-  const fd = wr.clone().sub(V3(b.el[i])).normalize();
-  return wr.addScaledVector(fd, 1.7);
-}
+const handCenter = (_: Body3, i: 0 | 1) => grips[i].at.clone();
 
 interface Built {
   group: Group;
@@ -467,7 +496,10 @@ function buildProp(p: Prop, m: Mats, g: Group, dyn: ((b: Body3) => void)[], fron
         db.add(plate);
       }
       g.add(db);
-      dyn.push((b) => db.position.copy(handCenter(b, hand)));
+      dyn.push((b) => {
+        db.position.copy(handCenter(b, hand));
+        db.quaternion.setFromUnitVectors(Z, grips[hand].axis);
+      });
       return;
     }
     case 'pack': {
@@ -612,10 +644,10 @@ function init(): boolean {
   scene = new Scene();
   camera = new PerspectiveCamera(FOV, 1.5, 1, 2000);
   mats = makeMats();
-  rig = new Rig(mats, makeMuscleMat(fiberTexture()));
+  rig = new Rig(makeBodyMat());
   scene.add(rig.root);
 
-  hemi = new HemisphereLight(0xffffff, 0x7a7266, 1.7);
+  hemi = new HemisphereLight(0xffffff, 0xa39a8c, 2.0);
   key = new DirectionalLight(0xffffff, 2.3);
   key.castShadow = true;
   key.shadow.mapSize.set(1024, 1024);
@@ -664,7 +696,7 @@ function applyTheme() {
   shadowMat.opacity = t === 'dark' ? 0.42 : 0.2;
   discMat.color.set(t === 'dark' ? 0xffffff : 0x000000);
   discMat.opacity = t === 'dark' ? 0.05 : 0.06;
-  hemi.intensity = t === 'dark' ? 1.4 : 1.7;
+  hemi.intensity = t === 'dark' ? 1.6 : 2.0;
 }
 
 function infoOf(id: AnimId): Info {
@@ -749,7 +781,8 @@ function draw(v: View, now: number) {
   const info = infoOf(v.id);
   applyTheme();
   const b = bodyAt(v.id, phase);
-  rig.pose(b, anim.view === 'front');
+  rig.pose(b, v.id);
+  setHot(v.id);
   for (const f of info.built.dyn) f(b);
   show(v.id, info);
   aim(info, v.yaw, v.w / v.h);

@@ -986,6 +986,8 @@ a {
 :root {
   --mm-main: #2f6b68;
   --mm-also: rgba(47, 107, 104, 0.42);
+  --mm-hot: #e0301f;
+  --mm-hot2: #f3a08f;
   --mm-off: #dcd8cf;
   --mm-base: #e9e6df;
 }
@@ -993,20 +995,22 @@ a {
   :root {
     --mm-main: #5fa39c;
     --mm-also: rgba(95, 163, 156, 0.42);
+    --mm-hot: #ee4a38;
+    --mm-hot2: #a4564a;
     --mm-off: #343a37;
     --mm-base: #2a2f2c;
   }
 }
 .muscle-map { width: 132px; flex: none; }
 .muscle-map text { font-size: 6px; fill: var(--muted); }
-.mm-main { fill: var(--mm-main); }
-.mm-also { fill: var(--mm-also); }
+.mm-main { fill: var(--mm-hot); }
+.mm-also { fill: var(--mm-hot2); }
 .mm-off { fill: var(--mm-off); }
 .mm-base { fill: var(--mm-base); }
 .muscles { display: flex; gap: 12px; align-items: center; }
 .mm-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
-.mm-dot.main { background: var(--mm-main); }
-.mm-dot.also { background: var(--mm-also); }
+.mm-dot.main { background: var(--mm-hot); }
+.mm-dot.also { background: var(--mm-hot2); }
 .card.tight { gap: 8px; }
 .badge.quiet { background: transparent; border: 1px solid var(--line); color: var(--muted); }
 ol.how, ul.mistakes { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
