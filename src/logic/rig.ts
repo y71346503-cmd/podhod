@@ -20,6 +20,8 @@ export const BONE = {
 
 /** Подушечка стопы: сколько от щиколотки вдоль стопы и вниз от неё, и её радиус. Здесь гнутся пальцы. */
 export const BALL = { at: 7.5, down: 2.7, up: 0.7 } as const;
+/** Кисть: запястье над опорой, когда ладонь лежит; наклон ладони в градусах; ось рукоятки от запястья: вдоль пальцев и к ладони. */
+export const PALM = { flat: 1.65, tilt: 4.5, grip: [4.14, 1.88] } as const;
 
 export interface Pose {
   /** Центр таза */
@@ -66,8 +68,6 @@ export const add = (a: V, b: V): V => [a[0] + b[0], a[1] + b[1]];
 export const sub = (a: V, b: V): V => [a[0] - b[0], a[1] - b[1]];
 export const mul = (a: V, k: number): V => [a[0] * k, a[1] * k];
 export const dist = (a: V, b: V) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-const lerpV = (a: V, b: V, t: number): V => [lerp(a[0], b[0], t), lerp(a[1], b[1], t)];
 
 /** Двухзвенная обратная кинематика: где будет локоть/колено и куда дотянется кисть/стопа. */
 export function ik(root: V, target: V, l1: number, l2: number, bend: number): { mid: V; end: V } {
@@ -131,32 +131,55 @@ export function solve(p: Pose, front = false): Skeleton {
   };
 }
 
-/** Угол по кратчайшему пути. */
-function lerpAngle(a: number, b: number, t: number): number {
-  let d = ((b - a) % 360 + 540) % 360 - 180;
-  if (d === -180) d = 180;
-  return a + d * t;
+/** Угол to по кратчайшему пути от from. */
+function nearAngle(from: number, to: number): number {
+  const d = ((to - from) % 360 + 540) % 360 - 180;
+  return from + (d === -180 ? 180 : d);
 }
 
-export function lerpPose(a: Pose, b: Pose, t: number): Pose {
-  const pair = (x: [number, number] | undefined, y: [number, number] | undefined, dflt: [number, number]): [number, number] => {
-    const xa = x ?? dflt;
-    const ya = y ?? dflt;
-    return [lerpAngle(xa[0], ya[0], t), lerpAngle(xa[1], ya[1], t)];
+/**
+ * Плавная кривая от b к c, соседние кадры a и d задают скорость на концах. Соседа нет — скорость ровная.
+ * Где соседний отрезок неподвижен, скорость нулевая: стопа, вставшая на пол, не проваливается и не скользит.
+ */
+function curve(a: number | null, b: number, c: number, d: number | null, t: number): number {
+  const slope = (l: number, r: number) => {
+    const v = (l + r) / 2;
+    const lim = 3 * Math.min(Math.abs(l), Math.abs(r));
+    return Math.max(-lim, Math.min(lim, v));
   };
+  const m = c - b;
+  const v0 = a === null ? m : slope(b - a, m);
+  const v1 = d === null ? m : slope(m, d - c);
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return b + (t3 - 2 * t2 + t) * v0 + (3 * t2 - 2 * t3) * m + (t3 - t2) * v1;
+}
+
+/** Поза между кадрами b и c. */
+function between(a: Pose | null, b: Pose, c: Pose, d: Pose | null, t: number): Pose {
+  const num = (f: (p: Pose) => number) => curve(a && f(a), f(b), f(c), d && f(d), t);
+  const vec = (f: (p: Pose) => V): V => [num((p) => f(p)[0]), num((p) => f(p)[1])];
+  // Углы ведём по кратчайшему пути от кадра b.
+  const ang = (f: (p: Pose) => number) => {
+    const b0 = f(b);
+    const c0 = nearAngle(b0, f(c));
+    return curve(a && nearAngle(b0, f(a)), b0, c0, d && nearAngle(c0, f(d)), t);
+  };
+  const spreads = [a, b, c, d].every((p) => !p || p.spread !== undefined);
+  const side = t < 0.5 ? b : c;
   return {
-    hip: lerpV(a.hip, b.hip, t),
-    spine: lerpAngle(a.spine, b.spine, t),
-    head: lerpAngle(a.head ?? a.spine, b.head ?? b.spine, t),
-    hand: [lerpV(a.hand[0], b.hand[0], t), lerpV(a.hand[1], b.hand[1], t)],
-    foot: [lerpV(a.foot[0], b.foot[0], t), lerpV(a.foot[1], b.foot[1], t)],
+    hip: vec((p) => p.hip),
+    spine: ang((p) => p.spine),
+    head: ang((p) => p.head ?? p.spine),
+    hand: [vec((p) => p.hand[0]), vec((p) => p.hand[1])],
+    foot: [vec((p) => p.foot[0]), vec((p) => p.foot[1])],
     // Сторону сгиба не смешиваем: берём из ближайшего кадра.
-    elbow: t < 0.5 ? a.elbow : b.elbow,
-    knee: t < 0.5 ? a.knee : b.knee,
-    toe: a.toe || b.toe ? pair(a.toe, b.toe, [0, 0]) : undefined,
-    face: a.face,
-    upperK: lerp(a.upperK ?? 1, b.upperK ?? 1, t),
-    spread: a.spread !== undefined && b.spread !== undefined ? lerp(a.spread, b.spread, t) : undefined,
+    elbow: side.elbow,
+    knee: side.knee,
+    toe: b.toe || c.toe ? [ang((p) => p.toe?.[0] ?? 0), ang((p) => p.toe?.[1] ?? 0)] : undefined,
+    face: b.face,
+    upperK: num((p) => p.upperK ?? 1),
+    spread: spreads ? num((p) => p.spread!) : undefined,
   };
 }
 
@@ -166,25 +189,32 @@ export const ease = (t: number) => 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, Ma
 /**
  * Поза в момент phase ∈ [0, 1) цикла.
  * pingpong: кадры туда и обратно (повтор упражнения); loop: по кругу (круги руками).
+ * Разгон и торможение — только в крайних точках повтора: промежуточные кадры атлет проходит без остановки.
  * timing — относительная длительность каждого отрезка (например, медленно вниз и быстро вверх).
  */
 export function samplePose(frames: Pose[], phase: number, mode: 'pingpong' | 'loop' = 'pingpong', timing?: number[]): Pose {
-  if (frames.length === 1) return frames[0];
+  const n = frames.length;
+  if (n === 1) return frames[0];
   const ph = ((phase % 1) + 1) % 1;
-  let seq: number[];
-  if (mode === 'loop') seq = [...frames.keys(), 0];
-  else seq = [...frames.keys(), ...[...frames.keys()].reverse().slice(1)];
-  const segs = seq.length - 1;
-  const w = timing && timing.length === segs ? timing : Array<number>(segs).fill(1);
-  const total = w.reduce((a, b) => a + b, 0);
-  let x = ph * total;
-  let i = 0;
-  while (i < segs - 1 && x >= w[i]) {
-    x -= w[i];
-    i++;
+  if (mode === 'loop') {
+    const x = ph * n;
+    const i = Math.floor(x) % n;
+    const at = (k: number) => frames[(i + k + n) % n];
+    return between(at(-1), at(0), at(1), at(2), x - Math.floor(x));
   }
-  const local = Math.min(1, x / w[i]);
-  return lerpPose(frames[seq[i]], frames[seq[i + 1]], mode === 'loop' ? local : ease(local));
+  const segs = 2 * (n - 1);
+  const w = timing && timing.length === segs ? timing : Array<number>(segs).fill(1);
+  const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+  const there = sum(w.slice(0, n - 1));
+  const x = ph * sum(w);
+  const back = x >= there;
+  // Ход туда или обратно целиком: доля пути с разгоном в начале и торможением в конце.
+  const ws = back ? w.slice(n - 1) : w.slice(0, n - 1);
+  let left = ease((back ? x - there : x) / sum(ws)) * sum(ws);
+  let i = 0;
+  while (i < n - 2 && left >= ws[i]) left -= ws[i++];
+  const at = (k: number) => frames[back ? n - 1 - i - k : i + k];
+  return between(i > 0 ? at(-1) : null, at(0), at(1), i < n - 2 ? at(2) : null, Math.min(1, left / ws[i]));
 }
 
 /** Точка на дуге радиуса r вокруг pivot на высоте y (правее pivot). Для тела, которое качается на носках или коленях. */

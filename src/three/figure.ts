@@ -1,43 +1,25 @@
-// Фигура атлета: ставит части тела по скелету (body.ts), гнёт руки и ноги без швов
-// и подсвечивает работающие мышцы красным.
-import {
-  Bone,
-  BufferAttribute,
-  BufferGeometry,
-  Color,
-  Group,
-  Matrix4,
-  Mesh,
-  MeshStandardMaterial,
-  Quaternion,
-  Skeleton,
-  SkinnedMesh,
-  Vector3,
-  type Material,
-  type Object3D,
-} from 'three';
+// Фигура атлета: одна цельная сетка на скелете (skin.ts), цвета мышц и красная подсветка работающих.
+import { Bone, BufferAttribute, BufferGeometry, Color, Group, MeshStandardMaterial, Skeleton, SkinnedMesh, Vector3, type Material } from 'three';
 import { ANIMS, type AnimId } from '../logic/poses';
-import { BALL, BONE } from '../logic/rig';
+import { PALM } from '../logic/rig';
 import { TECH, type Technique } from '../logic/technique';
-import type { Body3, P3 } from './body';
-import { COLORS, GRIP, GROUPS, TWIST, type Anatomy, type Geo } from './parts';
-
-const V3 = (p: P3) => new Vector3(p[0], p[1], p[2]);
-const m4 = new Matrix4();
+import type { Anatomy } from './athlete';
+import type { Body3 } from './body';
+import { BONES } from './bones';
+import { COLORS, GROUPS } from './parts';
+import { frontOf, Skin, V3, type HandAt } from './skin';
 
 const PALETTE = COLORS.map((c) => new Color(c));
 
-function toGeometry(s: Geo): BufferGeometry {
+function toGeometry(a: Anatomy): BufferGeometry {
   const g = new BufferGeometry();
-  g.setAttribute('position', new BufferAttribute(s.pos, 3));
-  g.setAttribute('normal', new BufferAttribute(s.nrm, 3));
-  g.setAttribute('aCode', new BufferAttribute(s.code, 4));
-  g.setAttribute('aFx', new BufferAttribute(s.fx, 4));
-  if (s.bones && s.weights) {
-    g.setAttribute('skinIndex', new BufferAttribute(s.bones, 4));
-    g.setAttribute('skinWeight', new BufferAttribute(s.weights, 4));
-  }
-  g.setIndex(new BufferAttribute(s.idx, 1));
+  g.setAttribute('position', new BufferAttribute(a.pos, 3));
+  g.setAttribute('normal', new BufferAttribute(a.nrm, 4, true));
+  g.setAttribute('aPaint', new BufferAttribute(a.paint, 4));
+  g.setAttribute('aLine', new BufferAttribute(a.line, 2));
+  g.setAttribute('skinIndex', new BufferAttribute(a.bones, 4));
+  g.setAttribute('skinWeight', new BufferAttribute(a.weights, 4, true));
+  g.setIndex(new BufferAttribute(a.idx, 1));
   return g;
 }
 
@@ -61,12 +43,9 @@ export function setHot(id: AnimId, calm = false) {
   });
 }
 
-/**
- * Материал тела. В вершинах лежит пара мышц (своя и соседняя) и расстояние до границы между ними:
- * по нему каждая точка экрана получает точный цвет, поэтому границы ровные при любом приближении.
- */
+/** Материал тела: цвет своей мышцы, светлые сухожилия, волокна, бороздки по краям и мягкая тень в углублениях. */
 export function makeBodyMat(): MeshStandardMaterial {
-  const m = new MeshStandardMaterial({ roughness: 0.52, metalness: 0 });
+  const m = new MeshStandardMaterial({ roughness: 0.5, metalness: 0 });
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, hot);
     const n = GROUPS.length;
@@ -74,47 +53,36 @@ export function makeBodyMat(): MeshStandardMaterial {
       .replace(
         '#include <common>',
         `#include <common>
-attribute vec4 aCode;
-attribute vec4 aFx;
+attribute vec4 aPaint;
+attribute vec2 aLine;
 uniform float uMain[${n}];
 uniform float uAlso[${n}];
 uniform vec3 uRed;
 uniform vec3 uRed2;
 uniform vec3 uPal[${PALETTE.length}];
 uniform float uCalm;
-varying vec3 vColA;
-varying vec3 vColB;
-varying vec4 vFx;
-varying vec4 vEdge;
-vec4 paint(float code, float belly) {
-  int c = int(mod(code + 0.5, 32.0));
-  int g = int(floor((code + 0.5) / 32.0)) - 1;
-  float a = g >= 0 ? uMain[g] : 0.0;
-  float b = g >= 0 ? uAlso[g] : 0.0;
-  vec3 rest = mix(uPal[c], uPal[0] * 0.8, c > 0 ? uCalm * 0.86 : 0.0);
-  vec3 k = mix(mix(rest, uRed2, b * 0.92), uRed, a * 0.96);
-  return vec4(mix(uPal[0], k, belly), (a + b * 0.35) * belly);
-}`,
+varying vec4 vCol;
+varying vec4 vSkin;`,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-vec4 pa = paint(aCode.x, aFx.z);
-vec4 pb = paint(aCode.y, aFx.w);
-vColA = pa.rgb;
-vColB = pb.rgb;
-vFx = aFx;
-vEdge = vec4(aCode.z, abs(aCode.x - aCode.y) < 0.5 ? 0.55 : 1.0, pa.a, pb.a);`,
+int pc = int(aPaint.x + 0.5);
+int pg = int(aPaint.y + 0.5) - 1;
+float hotA = pg >= 0 ? uMain[pg] : 0.0;
+float hotB = pg >= 0 ? uAlso[pg] : 0.0;
+vec3 rest = mix(uPal[pc], uPal[0] * 0.93, pc > 1 ? uCalm * 0.86 : 0.0);
+vCol = vec4(mix(mix(rest, uRed2, hotB * 0.92), uRed, hotA * 0.96), hotA + hotB * 0.35);
+vSkin = vec4(aPaint.zw / 255.0, aLine.x / 400.0, aLine.y * ${(1.5 / 255).toFixed(6)});`,
       );
     sh.fragmentShader = sh.fragmentShader
       .replace(
         '#include <common>',
         `#include <common>
 uniform vec3 uRed;
-varying vec3 vColA;
-varying vec3 vColB;
-varying vec4 vFx;
-varying vec4 vEdge;
+uniform vec3 uPal[${PALETTE.length}];
+varying vec4 vCol;
+varying vec4 vSkin;
 vec3 bumpNormal(vec3 pos, vec3 n, vec2 dh, float fd) {
   vec3 sx = dFdx(pos);
   vec3 sy = dFdy(pos);
@@ -128,121 +96,39 @@ vec3 bumpNormal(vec3 pos, vec3 n, vec2 dh, float fd) {
       .replace(
         '#include <color_fragment>',
         `#include <color_fragment>
-float px = max(fwidth(vEdge.x), 1e-4);
-float sideA = clamp(vEdge.x / px + 0.5, 0.0, 1.0);
-vec3 body = mix(vColB, vColA, sideA);
-// Бороздка: тонкая тёмная линия по границе. Вдали становится шире, но бледнее — не рябит.
-float cw = max(0.13, px * 0.8);
-float crease = exp(-vEdge.x * vEdge.x / (cw * cw)) * (0.13 / cw) * vEdge.y;
-body *= 1.0 - 0.42 * crease * vec3(0.8, 1.0, 1.0);
+float belly = smoothstep(0.12, 0.8, vSkin.x);
+vec3 body = mix(uPal[0], vCol.rgb, belly);
+// Бороздка по краю мышцы. Вдали становится шире, но бледнее — не рябит.
+float px = max(fwidth(vSkin.w), 1e-4);
+float cw = max(0.16, px * 0.9);
+float crease = exp(-vSkin.w * vSkin.w / (cw * cw)) * (0.16 / cw);
 // Волокна вдоль мышцы.
-float useA = step(0.0, vEdge.x);
-float fa = mix(vFx.y, vFx.x, useA) * 12.0;
-float belly = mix(vFx.w, vFx.z, useA);
-float fFade = (1.0 - smoothstep(0.6, 1.9, fwidth(fa))) * belly * smoothstep(0.0, 0.25, abs(vEdge.x));
+float fa = vSkin.z * 12.0;
+float fFade = (1.0 - smoothstep(0.6, 1.9, fwidth(fa))) * belly * smoothstep(0.05, 0.35, vSkin.w);
 float fLine = 0.6 * sin(fa) + 0.4 * sin(fa * 2.3 + 1.7);
-body *= 1.0 + 0.05 * fLine * fFade;
+body *= 1.0 + 0.045 * fLine * fFade;
+body *= 1.0 - 0.3 * crease;
+body *= mix(vec3(0.5, 0.42, 0.44), vec3(1.0), smoothstep(0.15, 0.95, vSkin.y));
 diffuseColor.rgb = body;`,
       )
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uRed * mix(vEdge.w, vEdge.z, sideA) * 0.2;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uRed * vCol.a * belly * 0.2;')
       .replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>
-float fh = 0.013 * fLine * fFade - 0.05 * crease;
+float fh = 0.012 * fLine * fFade;
 normal = bumpNormal(-vViewPosition, normal, vec2(dFdx(fh), dFdy(fh)), faceDirection);`,
       );
   };
   return m;
 }
 
-// ---------- Кости ----------
-/** Часть v поперёк единичной оси axis, умноженная на k. */
-function across(v: Vector3, axis: Vector3, k = 1): Vector3 {
-  return v.clone().addScaledVector(axis, -v.dot(axis)).multiplyScalar(k);
-}
-
-/** «Перёд» сегмента: сумма подсказок поперёк кости. Плавно меняется, не перескакивает. */
-function frontOf(dir: Vector3, hints: [Vector3, number][]): Vector3 {
-  const f = new Vector3();
-  for (const [v, k] of hints) f.add(across(v, dir, k));
-  if (f.lengthSq() < 1e-8) f.copy(across(Math.abs(dir.x) < 0.9 ? new Vector3(1, 0, 0) : new Vector3(0, 0, 1), dir));
-  return f.normalize();
-}
-
-/** Поворот сегмента: ось +Y по кости, +Z вперёд, +X наружу. */
-function frame(dir: Vector3, front: Vector3): Quaternion {
-  const x = new Vector3().crossVectors(dir, front).normalize();
-  const z = new Vector3().crossVectors(x, dir);
-  return new Quaternion().setFromRotationMatrix(m4.makeBasis(x, dir, z));
-}
-
-function put(o: Object3D, at: Vector3, q: Quaternion, mirror: boolean) {
-  o.position.copy(at);
-  o.quaternion.copy(q);
-  o.scale.x = mirror ? -1 : 1;
-}
-
-/** Поворот от сегмента a к сегменту b в координатах a. Зеркальная сторона — в своих отражённых координатах. */
-function local(a: Quaternion, b: Quaternion, mirror: boolean): Quaternion {
-  const q = a.clone().invert().multiply(b);
-  if (mirror) q.set(q.x, -q.y, -q.z, q.w);
-  if (q.w < 0) q.set(-q.x, -q.y, -q.z, -q.w);
-  return q;
-}
-
-const ID = new Quaternion();
-const X = new Vector3(1, 0, 0);
-const Y = new Vector3(0, 1, 0);
-/** Насколько ниже щиколотки начинается сетка стопы: подошва касается пола. */
-const SINK = 1.5;
-
-/** Сетка с цепочкой костей: сустав гнётся в несколько приёмов, поэтому сгиб круглый, без складки. */
-class Limb {
-  mesh: SkinnedMesh;
-  bones: Bone[] = [];
-
-  /** joints: [высота сустава на сетке, номер кости-родителя, сколько костей, глубина сустава] */
-  constructor(g: BufferGeometry, mat: Material, joints: [number, number, number, number?][]) {
-    this.mesh = new SkinnedMesh(g, mat);
-    this.mesh.castShadow = true;
-    this.mesh.receiveShadow = true;
-    this.mesh.frustumCulled = false;
-    const inv: Matrix4[] = [];
-    const base: number[] = [];
-    const deep: number[] = [];
-    const root = new Bone();
-    this.mesh.add(root);
-    this.bones.push(root);
-    inv.push(new Matrix4());
-    base.push(0);
-    deep.push(0);
-    for (const [y, parent, count, z = 0] of joints) {
-      for (let k = 0; k < count; k++) {
-        const b = new Bone();
-        this.bones[parent].add(b);
-        b.position.set(0, y - base[parent], z - deep[parent]);
-        this.bones.push(b);
-        base.push(y);
-        deep.push(z);
-        inv.push(new Matrix4().makeTranslation(0, -y, -z));
-      }
-    }
-    this.mesh.updateMatrixWorld(true);
-    this.mesh.bind(new Skeleton(this.bones, inv), this.mesh.matrixWorld);
-  }
-
-  /** Согнуть сустав: кости from … from + n − 1 получают доли поворота q. */
-  bend(from: number, n: number, q: Quaternion) {
-    for (let k = 0; k < n; k++) this.bones[from + k].quaternion.slerpQuaternions(ID, q, (k + 1) / n);
-  }
-}
-
 // ---------- Кисти ----------
 /**
  * Как держит кисть: flat — ладонь на опоре, open — раскрытая у бедра, остальные — хват,
- * слово говорит, куда смотрит ладонь: fwd — вперёд, back — к себе, sup — к плечу, in — друг к другу, feet — к ногам, hip — к тазу. sides — раскрытые ладони по бокам рюкзака.
+ * слово говорит, куда смотрит ладонь: fwd — вперёд, back — к себе, sup — к плечу, in — друг к другу, feet — к ногам, hip — к тазу. sides — раскрытые ладони по бокам рюкзака,
+ * foot — рука держит свою стопу сзади, clasp — руки сцеплены в замок.
  */
-type Hold = 'flat' | 'wall' | 'open' | 'fwd' | 'back' | 'sup' | 'in' | 'feet' | 'hip' | 'sides';
+type Hold = 'flat' | 'wall' | 'open' | 'fwd' | 'back' | 'sup' | 'in' | 'feet' | 'hip' | 'sides' | 'foot' | 'clasp';
 const HOLD: Partial<Record<AnimId, Hold>> = {
   pushIncline: 'flat',
   pushKnee: 'flat',
@@ -256,6 +142,7 @@ const HOLD: Partial<Record<AnimId, Hold>> = {
   rowOne: 'in',
   wallPush: 'wall',
   sQuad: 'wall',
+  sChest: 'clasp',
   rowTwo: 'in',
   squatGoblet: 'sides',
   pressStand: 'sides',
@@ -275,151 +162,99 @@ const REST: Partial<Record<AnimId, number>> = { pushIncline: 42, pushKnee: 1.2, 
 /** Где сейчас рукоятка в каждой руке и куда она направлена: по ним ставятся снаряды. */
 export const grips = [0, 1].map(() => ({ at: new Vector3(), axis: new Vector3(0, 0, 1) }));
 
-const pair = <T>(f: () => T): [T, T] => [f(), f()];
+/** Скелет, которому матрицы костей считает skin.ts: дерево костей не нужно. */
+class FlatSkeleton extends Skeleton {
+  constructor(private from: Float32Array) {
+    super(Array.from({ length: BONES }, () => new Bone()));
+    this.computeBoneTexture();
+  }
+  override update() {
+    this.boneMatrices!.set(this.from);
+    if (this.boneTexture) this.boneTexture.needsUpdate = true;
+  }
+}
 
 export class Figure {
   root = new Group();
-  private torso: Limb;
-  private head: Mesh;
-  private neck: Mesh;
-  private arm: [Limb, Limb];
-  private leg: [Limb, Limb];
-  private foot: [Limb, Limb];
-  private open: [Mesh, Mesh];
-  private fist: [Mesh, Mesh];
+  readonly skin: Skin;
+  readonly mesh: SkinnedMesh;
 
   constructor(body: Anatomy, mat: Material) {
-    const A = Object.fromEntries(Object.entries(body).map(([k, g]) => [k, toGeometry(g)])) as Record<keyof Anatomy, BufferGeometry>;
-    const mesh = (g: BufferGeometry) => {
-      const me = new Mesh(g, mat);
-      me.castShadow = true;
-      me.receiveShadow = true;
-      return me;
-    };
-    this.torso = new Limb(A.torso, mat, [[0, 0, 4]]);
-    this.head = mesh(A.head);
-    this.neck = mesh(A.neck);
-    this.arm = pair(() => new Limb(A.arm, mat, [[BONE.upper, 0, 4], [BONE.upper, 4, TWIST], [BONE.upper + BONE.fore, 4 + TWIST, 2]]));
-    this.leg = pair(() => new Limb(A.leg, mat, [[0, 0, 4], [BONE.thigh, 4, 4]]));
-    this.foot = pair(() => new Limb(A.foot, mat, [[BALL.at, 0, 3, SINK - BALL.down]]));
-    this.open = pair(() => mesh(A.handOpen));
-    this.fist = pair(() => mesh(A.handFist));
-    this.root.add(this.torso.mesh, this.head, this.neck, ...this.arm.map((x) => x.mesh), ...this.leg.map((x) => x.mesh), ...this.foot.map((x) => x.mesh), ...this.open, ...this.fist);
+    this.skin = new Skin(body.fingers);
+    this.mesh = new SkinnedMesh(toGeometry(body), mat);
+    this.mesh.castShadow = true;
+    this.mesh.receiveShadow = true;
+    this.mesh.frustumCulled = false;
+    this.mesh.bind(new FlatSkeleton(this.skin.out), this.mesh.matrixWorld);
+    this.root.add(this.mesh);
   }
 
   pose(b: Body3, id: AnimId) {
-    const front = ANIMS[id].view === 'front';
-    const up = V3(b.up);
-    const fwd = V3(b.fwd);
-    const lat = V3(b.lat);
-    // Корпус: грудь по позвоночнику, таз может остаться ровнее (наклоны в стороны).
-    const qChest = frame(up, fwd);
-    const pup = V3(b.pup);
-    const pfwd = V3(b.pfwd);
-    put(this.torso.mesh, V3(b.hip), qChest, false);
-    this.torso.bend(1, 4, local(qChest, frame(pup, pfwd), false));
-    const hup = V3(b.hup);
-    const hfwd = V3(b.hfwd);
-    put(this.head, V3(b.head), frame(hup, hfwd), false);
-    const n0 = V3(b.neck).addScaledVector(up, -2);
-    const dn = V3(b.head).sub(n0).normalize();
-    put(this.neck, n0, frame(dn, frontOf(dn, [[hfwd, 1], [fwd, 0.3]])), false);
-    // Какая рука и нога на какой стороне тела: от этого зависит, где у них «наружу».
-    const chi = Math.sign(lat.dot(new Vector3().crossVectors(up, fwd))) || 1;
-    const down = pup.clone().negate();
-    const qPelvis = frame(down, pfwd);
-    for (const i of [0, 1] as const) {
-      const j = 1 - i;
-      const sh = V3(b.sh[i]);
-      const el = V3(b.el[i]);
-      const wr = V3(b.wr[i]);
-      const inward = V3(b.sh[j]).sub(sh).normalize();
-      const mirror = inward.dot(lat) * chi < 0;
-      const du = el.clone().sub(sh).normalize();
-      const df = wr.clone().sub(el).normalize();
-      // Бицепс смотрит туда, куда сгибается локоть; у прямой руки — вперёд или к голове.
-      const qu = frame(du, frontOf(du, [[wr.clone().sub(el), 1 / BONE.fore], [fwd, 0.25], [up, 0.25]]));
-      const foreFront = frontOf(df, [[sh.clone().sub(el), 1 / BONE.upper], [fwd, 0.25], [up, 0.25]]);
-      const qf = frame(df, foreFront);
-      const arm = this.arm[i];
-      put(arm.mesh, sh, qu, mirror);
-      arm.bend(1, 4, local(qu, qf, mirror));
-      const qh = this.placeHand(i, id, b, wr, df, foreFront, inward, up, fwd, mirror);
-      // Кисть относительно предплечья: поворот вокруг оси разносим по предплечью, сгиб — в запястье.
-      const q = local(qf, qh, mirror);
-      let twist = 2 * Math.atan2(q.y, q.w);
-      if (twist > 0.9) twist -= 2 * Math.PI;
-      if (twist < -2 * Math.PI + 0.9) twist += 2 * Math.PI;
-      const qt = new Quaternion().setFromAxisAngle(Y, twist);
-      for (let k = 0; k < TWIST; k++) arm.bones[5 + k].quaternion.setFromAxisAngle(Y, (twist * (k + 1)) / TWIST);
-      const qs = qt.invert().multiply(q);
-      if (qs.w < 0) qs.set(-qs.x, -qs.y, -qs.z, -qs.w);
-      arm.bend(5 + TWIST, 2, qs);
-
-      const hj = V3(b.hj[i]);
-      const kn = V3(b.kn[i]);
-      const an = V3(b.an[i]);
-      const fd = V3(b.fd[i]);
-      const fn = V3(b.fn[i]);
-      const legMirror = hj.clone().sub(V3(b.hj[j])).dot(lat) * chi > 0;
-      const dt = kn.clone().sub(hj).normalize();
-      const ds = an.clone().sub(kn).normalize();
-      // Квадрицепс — с той стороны, куда выгибается колено; у прямой ноги — туда же, куда носок.
-      const qT = frame(dt, frontOf(dt, [[kn.clone().sub(an), 1 / BONE.shin], [fd, front ? 1 : 0.4]]));
-      const qS = frame(ds, frontOf(ds, [[kn.clone().sub(hj), 1 / BONE.thigh], [fd, front ? 1 : 0.4]]));
-      const leg = this.leg[i];
-      put(leg.mesh, hj, qPelvis, legMirror);
-      leg.bend(1, 4, local(qPelvis, qT, legMirror));
-      leg.bend(5, 4, local(qT, qS, legMirror));
-      put(this.foot[i].mesh, an.addScaledVector(fn, -SINK), frame(fd, fn), legMirror);
-      this.foot[i].bend(1, 3, new Quaternion().setFromAxisAngle(X, b.toe[i]));
-    }
+    this.skin.pose(b, ANIMS[id].view === 'front', (i, df, foreFront) => holdAt(i, id, b, df, foreFront));
   }
+}
 
-  /** Ставит кисть и возвращает её поворот. */
-  private placeHand(i: 0 | 1, id: AnimId, b: Body3, wr: Vector3, df: Vector3, foreFront: Vector3, inward: Vector3, up: Vector3, fwd: Vector3, mirror: boolean): Quaternion {
-    let hold = HOLD[id] ?? 'open';
-    // У каждой руки своё дело: боковая планка, растяжка у стены, тяга с опорой на стул.
-    if ((hold === 'flat' && wr.y > (REST[id] ?? 0) + 9) || (hold === 'wall' && wr.x < 18)) hold = 'open';
-    if (id === 'rowOne' && i === 1) hold = 'flat';
-    const y = df.clone();
-    let palm: Vector3;
-    if (hold === 'flat') {
-      palm = new Vector3(0, -1, 0);
-      // Ладонь лежит: пальцы вдоль предплечья, а если оно стоит отвесно — в сторону головы.
+/** Как держать кисть i в этом упражнении. Заодно запоминает, где рукоятка. */
+function holdAt(i: 0 | 1, id: AnimId, b: Body3, df: Vector3, foreFront: Vector3): HandAt {
+  const wr = V3(b.wr[i]);
+  const up = V3(b.up);
+  const fwd = V3(b.fwd);
+  const inward = V3(b.sh[1 - i]).sub(V3(b.sh[i])).normalize();
+  let hold = HOLD[id] ?? 'open';
+  // У каждой руки своё дело: боковая планка, растяжка у стены, тяга с опорой на стул.
+  if ((hold === 'flat' && wr.y > (REST[id] ?? 0) + 9) || (hold === 'wall' && wr.x < 18)) hold = 'open';
+  if (id === 'rowOne' && i === 1) hold = 'flat';
+  if (id === 'sQuad' && i === 0) hold = 'foot';
+  const y = df.clone();
+  let palm: Vector3;
+  if (hold === 'flat' || hold === 'wall') {
+    // Ладонь лежит на опоре: пальцы вдоль предплечья, а если оно стоит отвесно — в сторону головы. У стены — вверх.
+    const down = hold === 'flat' ? new Vector3(0, -1, 0) : new Vector3(1, 0, 0);
+    if (hold === 'wall') y.set(0, 1, 0);
+    else {
       y.y = 0;
-      const u = up.clone().setY(0);
-      y.addScaledVector(u, 1.2).normalize();
-    } else if (hold === 'wall') {
-      palm = new Vector3(1, 0, 0);
-      y.set(0, 1, 0);
-    } else {
-      const hint: Record<Exclude<Hold, 'flat' | 'wall'>, Vector3> = {
-        open: V3(b.hip).sub(wr).normalize().addScaledVector(inward, 0.6),
-        hip: inward.clone().addScaledVector(up, -0.6),
-        fwd,
-        back: fwd.clone().negate(),
-        sup: foreFront,
-        in: inward,
-        sides: inward,
-        feet: up.clone().negate(),
-      };
-      palm = frontOf(df, [[hint[hold].clone().normalize(), 1], [foreFront, 0.05]]);
+      y.addScaledVector(up.clone().setY(0), 1.2).normalize();
     }
-    const fist = hold !== 'flat' && hold !== 'wall' && hold !== 'open' && hold !== 'sides';
-    this.fist[i].visible = fist;
-    this.open[i].visible = !fist;
-    const at = wr.clone();
-    if (hold === 'flat') {
-      at.y = (REST[id] ?? 0) + 0.85;
-      at.addScaledVector(y, -0.6);
-    } else if (hold === 'wall') at.addScaledVector(y, -0.8);
-    const q = frame(y, palm);
-    put(fist ? this.fist[i] : this.open[i], at, q, mirror);
-    const x = new Vector3().crossVectors(y, palm);
-    if (hold === 'sides') grips[i].at.copy(at).addScaledVector(y, 2.4);
-    else grips[i].at.copy(at).addScaledVector(y, GRIP[1]).addScaledVector(palm, GRIP[2]);
-    grips[i].axis.copy(x);
-    return q;
+    // Основание ладони толще пальцев, поэтому кисть чуть наклонена.
+    const t = (PALM.tilt * Math.PI) / 180;
+    palm = down.clone().multiplyScalar(Math.cos(t)).addScaledVector(y, -Math.sin(t));
+    y.multiplyScalar(Math.cos(t)).addScaledVector(down, Math.sin(t));
+  } else if (hold === 'foot') {
+    // Ладонь сбоку на стопе, пальцы обхватывают подъём.
+    y.copy(V3(b.fn[i]));
+    palm = inward.clone().addScaledVector(y, -inward.dot(y)).normalize();
+  } else if (hold === 'clasp') {
+    // Ладони друг к другу, пальцы переплетены.
+    y.addScaledVector(inward, -y.dot(inward)).normalize();
+    palm = inward.clone();
+  } else {
+    const medial = new Vector3().crossVectors(df, foreFront).multiplyScalar(inward.dot(V3(b.lat)) < 0 ? -1 : 1);
+    const hint: Record<Exclude<Hold, 'flat' | 'wall' | 'foot' | 'clasp'>, Vector3> = {
+      // Свободная кисть едет за предплечьем: большой палец вперёд, ладонь к телу и чуть назад.
+      open: medial.addScaledVector(foreFront, -0.27),
+      hip: inward.clone().addScaledVector(up, -0.6),
+      fwd,
+      back: foreFront.clone().negate(),
+      sup: foreFront,
+      in: inward,
+      sides: inward,
+      feet: up.clone().negate(),
+    };
+    if (hold === 'sides') {
+      // Ладони прижаты к бокам рюкзака: пальцы вдоль него, внутрь не заходят.
+      y.addScaledVector(inward, -y.dot(inward)).normalize();
+      palm = inward.clone();
+    } else palm = frontOf(df, [[hint[hold].clone().normalize(), 1], [foreFront, 0.001]]);
   }
+  const g = grips[i];
+  const grasp = hold === 'flat' || hold === 'wall' ? 'flat' : hold === 'open' || hold === 'sides' ? 'open' : hold === 'foot' || hold === 'clasp' ? 'cup' : 'fist';
+  g.axis.crossVectors(y, palm);
+  g.at.copy(wr);
+  if (hold === 'sides') g.at.addScaledVector(y, 2.4);
+  else {
+    // Середина кулака чуть ближе к мизинцу.
+    const little = inward.dot(V3(b.lat)) < 0 ? 0.75 : -0.75;
+    g.at.addScaledVector(y, PALM.grip[0]).addScaledVector(palm, PALM.grip[1]).addScaledVector(g.axis, little);
+  }
+  return { y, palm, grasp };
 }

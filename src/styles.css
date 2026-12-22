@@ -566,13 +566,9 @@ textarea.input {
   max-width: 560px;
   max-height: calc(100dvh - var(--safe-top) - 24px);
   border-radius: 22px 22px 0 0;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-  padding: 8px var(--gutter) calc(var(--safe-bottom) + 20px);
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 14px;
   animation: up 0.2s ease;
 }
 
@@ -580,11 +576,24 @@ textarea.input {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  position: sticky;
-  top: -8px;
-  background: var(--bg);
-  padding-top: 8px;
-  z-index: 1;
+  flex: none;
+  padding: 8px var(--gutter) 6px;
+}
+
+/* Прокрутка внутри рамки: иначе под скруглёнными углами остаются дыры. */
+.sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 8px var(--gutter) calc(var(--safe-bottom) + 20px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.sheet-body > * {
+  flex-shrink: 0;
 }
 
 .sheet-head h2 {
@@ -1008,7 +1017,7 @@ a {
 :root {
   --mm-main: #2f6b68;
   --mm-hot: #e0301f;
-  --mm-hot2: #f3a08f;
+  --mm-hot2: #f08674;
   --mm-off: #dcd8cf;
   --mm-base: #e9e6df;
 }
@@ -1016,7 +1025,7 @@ a {
   :root {
     --mm-main: #5fa39c;
     --mm-hot: #ee4a38;
-    --mm-hot2: #a4564a;
+    --mm-hot2: #f0897a;
     --mm-off: #343a37;
     --mm-base: #2a2f2c;
   }

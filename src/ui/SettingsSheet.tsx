@@ -84,6 +84,11 @@ export function SettingsSheet({ data, settings, now, onClose }: { data: AppData;
         <p className="small">
           Все записи хранятся только на этом телефоне. Ничего никуда не отправляется. Удалишь приложение без копии — записи пропадут.
         </p>
+        <p className="small">
+          3D-тело: <a href="https://github.com/Charleeh/ecorche" target="_blank" rel="noreferrer">Écorché</a> по данным BodyParts3D
+          (The Database Center for Life Science) и Z-Anatomy, изменено.
+          Лицензия <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.ru" target="_blank" rel="noreferrer">CC BY-SA 4.0</a>.
+        </p>
         {!confirmReset ? (
           <button className="btn quiet" onClick={() => setConfirmReset(true)}>Стереть всё и начать заново</button>
         ) : (

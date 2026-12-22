@@ -3,7 +3,7 @@
 // обратной кинематикой, поэтому кости не растягиваются, а сторона сгиба берётся из 2D.
 // Без three.js — только простая векторная математика, чтобы это можно было проверять тестами.
 import { ANIMS, type AnimId } from '../logic/poses';
-import { BALL, BONE, dist, samplePose, solve, type V } from '../logic/rig';
+import { BALL, BONE, dist, PALM, samplePose, solve, type V } from '../logic/rig';
 
 export type P3 = [number, number, number];
 type T2 = [P3, P3];
@@ -39,6 +39,33 @@ export function ik3(root: P3, target: P3, l1: number, l2: number, pole: P3): { m
   return { mid, end: add3(root, mul3(axis, d)) };
 }
 
+/** Грудинный конец ключицы: вокруг него поднимается плечо. Вверх от таза, вперёд и вбок от середины. */
+export const CLAV = { up: 25.2, fwd: 1.3, out: 1.3 } as const;
+
+const ramp = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/**
+ * Плечо не стоит на месте: рука идёт вверх — поднимаются ключица и лопатка, тянется вперёд или назад — плечо идёт за ней.
+ * base — плечо с опущенной рукой, du — куда смотрит плечевая кость.
+ */
+function girdle(base: P3, hip: P3, up: P3, fwd: P3, du: P3): P3 {
+  const r0 = sub3(base, hip);
+  const out = norm3(sub3(r0, add3(mul3(up, dot3(r0, up)), mul3(fwd, dot3(r0, fwd)))));
+  const sc = add3(hip, add3(mul3(up, CLAV.up), add3(mul3(fwd, CLAV.fwd), mul3(out, CLAV.out))));
+  const r = sub3(base, sc);
+  const lift = (Math.acos(Math.min(1, Math.max(-1, -dot3(du, up)))) * 180) / Math.PI;
+  const e = (30 * ramp(40, 165, lift) * Math.PI) / 180;
+  const p = (15 * dot3(du, fwd) * Math.PI) / 180;
+  // Сначала вверх, потом вперёд.
+  let [o, u, f] = [dot3(r, out), dot3(r, up), dot3(r, fwd)];
+  [o, u] = [o * Math.cos(e) - u * Math.sin(e), o * Math.sin(e) + u * Math.cos(e)];
+  [o, f] = [o * Math.cos(p) - f * Math.sin(p), o * Math.sin(p) + f * Math.cos(p)];
+  return add3(sc, add3(mul3(out, o), add3(mul3(up, u), mul3(fwd, f))));
+}
+
 /** Полуширина плеч и таза в объёме, единицы скелета. */
 export const SH_Z = 9.4;
 export const HIP_Z = 4.6;
@@ -60,6 +87,8 @@ interface Cfg {
   pole?: P3;
   /** Высота камеры, если обычная прячет работающую мышцу */
   el?: number;
+  /** Цель кисти — рукоятка или перекладина: запястье ставится под хват */
+  grip?: boolean;
   /** Высота опоры под пальцами ног, если атлет стоит на носках */
   tip?: number;
 }
@@ -76,26 +105,27 @@ const CFG: Partial<Record<AnimId, Partial<Cfg>>> = {
   lungeBack: { tip: 0 },
   // Тяги и подтягивания — сзади-сбоку: работает спина.
   rowTwo: { handZ: 5.5, yaw: -0.5 },
-  squatGoblet: { handZ: 7.6, footZ: 8.5 },
-  pressStand: { handZ: 7.6, footZ: 6.5 },
+  rowOne: { handZ: 13.8 },
+  squatGoblet: { handZ: 9.4, footZ: 8.5 },
+  pressStand: { handZ: 9.4, footZ: 6.5 },
   squat: { footZ: 8 },
   squatChair: { footZ: 8 },
   rdl: { handZ: 6.5, yaw: -0.5 },
   curl: { handZ: 10.5 },
   benchDb: { pole: [-4.7, -9.2, 6.1] },
-  pulldown: { handZ: 15, elbowOut: true, yaw: -0.5 },
+  pulldown: { handZ: 15, elbowOut: true, yaw: -0.5, grip: true },
   seatedPress: { pole: [1.6, -12.8, 5.4] },
-  pullup: { handZ: 13.5, elbowOut: true, yaw: -0.8 },
-  pullNeg: { handZ: 13.5, elbowOut: true, yaw: -0.8 },
-  sChest: { handZ: 1.6 },
+  pullup: { handZ: 13.5, elbowOut: true, yaw: -0.8, grip: true },
+  pullNeg: { handZ: 13.5, elbowOut: true, yaw: -0.8, grip: true },
+  sChest: { handZ: 1.1, yaw: -0.8 },
   cableRow: { handZ: 3.5, yaw: -0.65 },
   lateral: { elbowBack: 3.5 },
   stand: { elbowBack: 3, el: 0.04 },
   wSideBend: { pelvis: 90 },
   plank: { handZ: 8.5, yaw: 0.85, el: 0.06, tip: 1.2 },
   sChild: { handZ: 9 },
-  wallPush: { yaw: 0.32 },
-  sQuad: { yaw: 0.32 },
+  wallPush: { yaw: -0.55 },
+  sQuad: { yaw: -0.3, handZ: 9.1 },
 };
 
 export function cfgOf(id: AnimId): Cfg {
@@ -148,6 +178,24 @@ function toeBend(fd: P3, ankleY: number, tip: number | undefined): number {
   return pitch * Math.min(1, Math.max(0, 1 - ball / 4));
 }
 
+/** Сторона сгиба s: поперёк линии «плечо — кисть» в плоскости движения. */
+function sideOf(from: P3, to: V, s: number): P3 {
+  const [x, y] = [to[0] - from[0], to[1] - from[1]];
+  const l = Math.hypot(x, y) || 1;
+  return [(-y / l) * s, (x / l) * s, 0];
+}
+
+/** Рука вместе с плечом: плечо сдвигается за рукой, рука заново тянется к цели. */
+function reach(base: P3, hip: P3, up: P3, fwd: P3, solveArm: (sh: P3) => { mid: P3; end: P3 }) {
+  let sh = base;
+  let arm = solveArm(sh);
+  for (let n = 0; n < 4; n++) {
+    sh = girdle(base, hip, up, fwd, norm3(sub3(arm.mid, sh)));
+    arm = solveArm(sh);
+  }
+  return { sh, ...arm };
+}
+
 export function bodyAt(id: AnimId, phase: number): Body3 {
   const a = ANIMS[id];
   const front = a.view === 'front';
@@ -168,15 +216,21 @@ export function bodyAt(id: AnimId, phase: number): Body3 {
   if (front) {
     // Вид спереди: плечи и таз разнесены во фронтальной плоскости, носки смотрят вперёд.
     // Колени сгибаются вперёд, а не в стороны: иначе ноги выходят колесом.
-    const hj = two((i) => P(sk.hipJoint[i]));
-    const out = two((i) => ortho(sub3(hj[i], hip), up));
-    const fd = two((i) => norm3(add3([0, 0, 1], mul3(out[i], 0.3))));
-    const legs = two((i) => ik3(hj[i], P(sk.ankle[i]), BONE.thigh, BONE.shin, add3([0, 0, 1], mul3(out[i], 0.15))));
-    const sh = two((i) => P(sk.shoulder[i]));
+    // Таз ровный, даже когда корпус наклоняется: ноги стоят на полу.
+    const side: P3 = c.pelvis === null ? [0, 0, 0] : [HIP_Z * Math.sin((c.pelvis * Math.PI) / 180), -HIP_Z * Math.cos((c.pelvis * Math.PI) / 180), 0];
+    const hj = two((i) => (c.pelvis === null ? P(sk.hipJoint[i]) : add3(hip, mul3(side, sk.hipJoint[i][0] < hip[0] ? -1 : 1))));
+    const out = two((i) => ortho(sub3(hj[i], hip), pup));
+    const lying = Math.abs(up[1]) < 0.7;
+    const fd = two((i) => norm3(add3([0, 0, 1], mul3(out[i], lying ? 0 : 0.3))));
+    const legs = two((i) => ik3(hj[i], P(c.pelvis === null ? sk.ankle[i] : pose.foot[i]), BONE.thigh, BONE.shin, add3([0, 0, 1], mul3(out[i], 0.15))));
     // Махи: локоть чуть согнут и смотрит назад, гантель идёт немного впереди корпуса.
-    const arms = two((i) =>
-      c.elbowBack ? ik3(sh[i], P(sk.wrist[i], c.elbowBack), BONE.upper, BONE.fore, [0, 0, -1]) : { mid: P(sk.elbow[i]), end: P(sk.wrist[i]) },
-    );
+    const arms = two((i) => {
+      const from = P(sk.shoulder[i]);
+      const to = P(pose.hand[i], c.elbowBack);
+      const s = pose.elbow?.[i] ?? (i ? -1 : 1);
+      return reach(from, hip, up, fwd, (sh) => ik3(sh, to, BONE.upper, BONE.fore, c.elbowBack ? [0, 0, -1] : sideOf(sh, pose.hand[i], s)));
+    });
+    const sh = two((i) => arms[i].sh);
     return {
       ...base,
       sh,
@@ -186,7 +240,8 @@ export function bodyAt(id: AnimId, phase: number): Body3 {
       kn: two((i) => legs[i].mid),
       an: two((i) => legs[i].end),
       fd,
-      fn: two((i) => ortho(up, fd[i])),
+      // Стоя подошвы лежат на полу, даже когда корпус наклоняется в сторону.
+      fn: two((i) => ortho(lying ? up : [0, 1, 0], fd[i])),
       toe: [0, 0],
     };
   }
@@ -194,16 +249,35 @@ export function bodyAt(id: AnimId, phase: number): Body3 {
   // Вид сбоку: индекс 0 — ближняя к зрителю сторона (+z).
   const zs = [1, -1] as const;
   const face = pose.face ?? 1;
-  const w2 = sym(sk.wrist);
+  // Цель кисти берётся из позы: плоский скелет укорачивает её до длины руки, а плечо в объёме ещё и поднимается.
+  const w2 = sym(pose.hand);
   const a2 = sym(sk.ankle);
-  const sh = two((i) => P(sk.shoulder[i], zs[i] * SH_Z));
+  const sh0 = two((i) => P(sk.shoulder[i], zs[i] * SH_Z));
   const hj = two((i) => P(sk.hip, zs[i] * HIP_Z));
   const arms = two((i) => {
-    let pole = sub3(P(sk.elbow[i], zs[i] * SH_Z), sh[i]);
-    if (c.pole) pole = [c.pole[0], c.pole[1], zs[i] * c.pole[2]];
-    else if (c.elbowOut) pole = add3(norm3(pole), [0, 0, zs[i] * 1.2]);
-    return ik3(sh[i], P(w2[i], zs[i] * (pose.spread ?? c.handZ)), BONE.upper, BONE.fore, pole);
+    // Куда уходит локоть. У прямой руки точка локтя стороны не подскажет, поэтому берём сторону сгиба из позы,
+    // а если её нет — назад, вниз и чуть наружу.
+    const poleAt = (from: P3): P3 => {
+      if (c.pole) return [c.pole[0], c.pole[1], zs[i] * c.pole[2]];
+      const s = pose.elbow?.[i];
+      const back: P3 = s ? sideOf(from, w2[i], s) : [-up[0] - fwd[0], -up[1] - fwd[1], zs[i] * 0.4];
+      return c.elbowOut ? add3(norm3(back), [0, 0, zs[i] * 1.2]) : back;
+    };
+    const z = zs[i] * (pose.spread ?? c.handZ);
+    return reach(sh0[i], hip, up, fwd, (sh) => {
+      const pole = poleAt(sh);
+      let arm = ik3(sh, P(w2[i], z), BONE.upper, BONE.fore, pole);
+      // Рукоятка лежит в ладони, а не на запястье: отступаем от перекладины вдоль предплечья и от ладони.
+      if (c.grip) for (let n = 0; n < 6; n++) {
+        const df = norm3(sub3(arm.end, arm.mid));
+        const palm = ortho(fwd, df);
+        const at = sub3(P(w2[i], z), add3(mul3(df, PALM.grip[0]), mul3(palm, PALM.grip[1])));
+        arm = ik3(sh, at, BONE.upper, BONE.fore, pole);
+      }
+      return arm;
+    });
   });
+  const sh = two((i) => arms[i].sh);
   const legs = two((i) => {
     // Колено — вперёд относительно ноги: у почти прямой ноги 2D-точка колена стороны не подскажет.
     const an = P(a2[i], zs[i] * c.footZ);

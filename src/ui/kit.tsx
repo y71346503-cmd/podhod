@@ -89,7 +89,7 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
             <Icon name="close" />
           </button>
         </div>
-        {children}
+        <div className="sheet-body">{children}</div>
       </div>
     </div>,
     document.body,

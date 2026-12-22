@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BONE, dist, ik, lerpPose, samplePose, solve, straightBody, type Pose } from './rig';
+import { BONE, dist, ik, samplePose, solve, straightBody, type Pose } from './rig';
 
 const stand: Pose = { hip: [0, 49], spine: 90, hand: [[2, 46], [1, 46]], foot: [[3, 3.5], [1, 3.5]] };
 const squat: Pose = { hip: [-14, 26], spine: 55, hand: [[28, 50], [27, 50]], foot: [[3, 3.5], [1, 3.5]] };
@@ -35,7 +35,7 @@ describe('скелет атлета', () => {
   it('угол идёт по короткому пути', () => {
     const a = { ...stand, spine: 170 };
     const b = { ...stand, spine: -170 };
-    expect(lerpPose(a, b, 0.5).spine).toBeCloseTo(180, 5);
+    expect(samplePose([a, b], 0.25).spine).toBeCloseTo(180, 5);
   });
   it('прямое тело: плечо на нужном месте', () => {
     const { hip, spine } = straightBody([-58, 4], [8, 34]);

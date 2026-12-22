@@ -4,13 +4,10 @@
 import {
   Box3,
   CanvasTexture,
-  CylinderGeometry,
   DirectionalLight,
-  Group,
   HemisphereLight,
   Mesh,
   MeshBasicMaterial,
-  MeshStandardMaterial,
   PCFShadowMap,
   PerspectiveCamera,
   PlaneGeometry,
@@ -18,240 +15,16 @@ import {
   ShadowMaterial,
   Vector3,
   WebGLRenderer,
-  type BufferGeometry,
-  type Material,
-  type Object3D,
 } from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { ANIMS, SAMPLES, type AnimId, type Prop } from '../logic/poses';
+import { ANIMS, SAMPLES, type AnimId } from '../logic/poses';
 import { bodyAt, cfgOf, type Body3, type P3 } from './body';
-import { Figure, grips, makeBodyMat, setHot } from './figure';
+import { Figure, makeBodyMat, setHot } from './figure';
 import { loadAnatomy } from './load';
-import type { Anatomy } from './parts';
-
-// ---------- Цвета ----------
-// Цвета тела — в parts.ts, здесь снаряды.
-const LIGHT = {
-  prop: '#b9a68e',
-  prop2: '#9c8a73',
-  iron: '#4a5057',
-  iron2: '#8d959d',
-  pad: '#39414a',
-  pack: '#6f7d5c',
-  pack2: '#586447',
-  mat: '#c9d3cf',
-  wall: '#e7e3da',
-};
-type Pal = typeof LIGHT;
-const DARK: Pal = {
-  ...LIGHT,
-  prop: '#8b7b66',
-  prop2: '#6f6252',
-  iron: '#79828b',
-  iron2: '#aab2ba',
-  pad: '#59626c',
-  mat: '#34403c',
-  wall: '#2c312e',
-};
-const ROUGH: Record<keyof Pal, [number, number]> = {
-  prop: [0.7, 0],
-  prop2: [0.7, 0],
-  iron: [0.42, 0.35],
-  iron2: [0.35, 0.55],
-  pad: [0.6, 0],
-  pack: [0.9, 0],
-  pack2: [0.9, 0],
-  mat: [0.95, 0],
-  wall: [1, 0],
-};
+import { buildProps, makeMats, paint, type Built, type Mats } from './props';
+import type { Anatomy } from './athlete';
 
 const Y = new Vector3(0, 1, 0);
-const Z = new Vector3(0, 0, 1);
 const V3 = (p: P3) => new Vector3(p[0], p[1], p[2]);
-const tmp = new Vector3();
-
-// ---------- Материалы ----------
-type Mats = Record<keyof Pal, MeshStandardMaterial>;
-
-function makeMats(): Mats {
-  const out = {} as Mats;
-  for (const k of Object.keys(LIGHT) as (keyof Pal)[]) {
-    const [roughness, metalness] = ROUGH[k];
-    out[k] = new MeshStandardMaterial({ color: LIGHT[k], roughness, metalness });
-  }
-  return out;
-}
-
-function mesh(g: BufferGeometry, m: Material): Mesh {
-  const me = new Mesh(g, m);
-  me.castShadow = true;
-  me.receiveShadow = true;
-  return me;
-}
-
-// ---------- Снаряды ----------
-function rbox(w: number, h: number, d: number, m: Material, r = 0.8): Mesh {
-  const rr = Math.max(0.05, Math.min(r, w / 2 - 0.01, h / 2 - 0.01, d / 2 - 0.01));
-  return mesh(new RoundedBoxGeometry(w, h, d, 2, rr), m);
-}
-function put<T extends Object3D>(o: T, x: number, y: number, z = 0): T {
-  o.position.set(x, y, z);
-  return o;
-}
-const ROD = new CylinderGeometry(1, 1, 1, 14);
-/** Цилиндр радиуса r между точками a и b. */
-function rod(a: Vector3, b: Vector3, r: number, m: Material): Mesh {
-  const me = mesh(ROD, m);
-  placeRod(me, a, b, r);
-  return me;
-}
-function placeRod(me: Object3D, a: Vector3, b: Vector3, r: number) {
-  me.position.copy(a).add(b).multiplyScalar(0.5);
-  me.scale.set(r, Math.max(0.01, a.distanceTo(b)), r);
-  me.quaternion.setFromUnitVectors(Y, tmp.subVectors(b, a).normalize());
-}
-const zRod = (x: number, y: number, half: number, r: number, m: Material) => rod(new Vector3(x, y, -half), new Vector3(x, y, half), r, m);
-
-const handCenter = (_: Body3, i: 0 | 1) => grips[i].at.clone();
-
-interface Built {
-  group: Group;
-  dyn: ((b: Body3) => void)[];
-}
-
-function buildProps(id: AnimId, m: Mats): Built {
-  const group = new Group();
-  const dyn: ((b: Body3) => void)[] = [];
-  const front = ANIMS[id].view === 'front';
-  for (const p of ANIMS[id].props ?? []) buildProp(p, m, group, dyn, front);
-  return { group, dyn };
-}
-
-function buildProp(p: Prop, m: Mats, g: Group, dyn: ((b: Body3) => void)[], front: boolean) {
-  switch (p.k) {
-    case 'mat':
-      g.add(put(rbox(p.x1 - p.x0, 1.2, front ? 30 : 34, m.mat, 0.5), (p.x0 + p.x1) / 2, 0.6));
-      return;
-    case 'wall': {
-      const w = put(rbox(4, 150, 50, m.wall, 0.4), p.x + 2, 75);
-      w.castShadow = false;
-      w.userData.noFrame = true;
-      g.add(w);
-      return;
-    }
-    case 'chair': {
-      const hw = p.back === 0 ? 14 : 12.5;
-      g.add(put(rbox(hw * 2, 2.8, 26, m.prop, 1), p.x, 23.6));
-      for (const sx of [-1, 1]) for (const sz of [-1, 1]) g.add(rod(new Vector3(p.x + sx * (hw - 2.2), 0, sz * 10.5), new Vector3(p.x + sx * (hw - 2.2), 22.4, sz * 10.5), 1, m.prop2));
-      if (p.back !== 0) {
-        const bx = p.x + p.back * 10.5;
-        for (const sz of [-1, 1]) g.add(rod(new Vector3(bx, 22.4, sz * 10.5), new Vector3(bx, 52, sz * 10.5), 1, m.prop2));
-        g.add(put(rbox(2.4, 12, 23, m.prop, 1), bx, 46));
-      }
-      return;
-    }
-    case 'table': {
-      g.add(put(rbox(p.x1 - p.x0, 3, 52, m.prop, 0.8), (p.x0 + p.x1) / 2, p.h - 1.5));
-      for (const x of [p.x0 + 4, p.x1 - 4]) for (const z of [-22, 22]) g.add(rod(new Vector3(x, 0, z), new Vector3(x, p.h - 3, z), 1.2, m.prop2));
-      return;
-    }
-    case 'bar': {
-      g.add(zRod(p.x, p.y, 34, 1.4, m.iron2));
-      // Балка выше макушки в верхней точке подтягивания.
-      for (const z of [-28, 28]) g.add(rod(new Vector3(p.x, p.y, z), new Vector3(p.x, p.y + 20, z), 0.9, m.iron));
-      g.add(put(rbox(9, 3.5, 74, m.prop, 0.6), p.x, p.y + 21.75));
-      return;
-    }
-    case 'bench': {
-      const mid = (p.x0 + p.x1) / 2;
-      g.add(put(rbox(p.x1 - p.x0, 4, 13, m.pad, 1.6), mid, p.h - 2));
-      g.add(rod(new Vector3(mid, 0, 0), new Vector3(mid, p.h - 4, 0), 1.5, m.iron));
-      g.add(put(rbox(22, 1.8, 14, m.iron, 0.6), mid, 0.9));
-      if (p.back != null) {
-        g.add(rod(new Vector3(p.back, p.h - 4, 0), new Vector3(p.back, p.h + 22, 0), 1.1, m.iron));
-        g.add(put(rbox(4, 38, 13, m.pad, 1.6), p.back - 0.8, p.h + 21));
-      }
-      return;
-    }
-    case 'pulldown': {
-      g.add(put(rbox(3.6, 128, 6, m.iron, 0.6), -27.3, 64));
-      g.add(put(rbox(33, 3.4, 6, m.iron, 0.6), -12.5, 126.3));
-      g.add(put(rbox(18, 2, 30, m.iron, 0.6), -27, 1));
-      g.add(zRod(-4, 122, 1.4, 3, m.iron2));
-      g.add(put(rbox(20, 1.8, 16, m.iron, 0.6), -4, 0.9));
-      g.add(rod(new Vector3(-3, 0, 0), new Vector3(-3, 22, 0), 1.6, m.iron));
-      g.add(put(rbox(23, 3.8, 18, m.pad, 1.4), -3.5, 23.7));
-      g.add(rod(new Vector3(-3, 22, 0), new Vector3(14, 40, 0), 1.1, m.iron));
-      g.add(zRod(14, 40, 10, 3.8, m.pad));
-      const cable = mesh(ROD, m.iron2);
-      cable.castShadow = false; // тонкая тень рассыпается на точки
-      const bar = mesh(ROD, m.iron);
-      g.add(cable, bar);
-      dyn.push((b) => {
-        const c = handCenter(b, 0).add(handCenter(b, 1)).multiplyScalar(0.5);
-        placeRod(cable, new Vector3(-4, 122, 0), c, 0.35);
-        placeRod(bar, new Vector3(c.x, c.y, -22), new Vector3(c.x, c.y, 22), 1.1);
-      });
-      return;
-    }
-    case 'cableRow': {
-      g.add(put(rbox(4, 60, 8, m.iron, 0.6), 43, 30));
-      g.add(put(rbox(14, 2, 26, m.iron, 0.6), 43, 1));
-      g.add(zRod(40, 17, 1.4, 3, m.iron2));
-      g.add(put(rbox(2.8, 24, 18, m.iron, 0.6), 30, 14));
-      g.add(put(rbox(33, 3.4, 12, m.pad, 1.2), -10.5, 10.3));
-      for (const x of [-22.5, 1.5]) g.add(put(rbox(3, 8.6, 10, m.iron, 0.5), x, 4.3));
-      const cable = mesh(ROD, m.iron2);
-      cable.castShadow = false; // тонкая тень рассыпается на точки
-      const handle = rbox(2.8, 7, 8, m.iron, 1);
-      g.add(cable, handle);
-      dyn.push((b) => {
-        const c = handCenter(b, 0).add(handCenter(b, 1)).multiplyScalar(0.5);
-        placeRod(cable, new Vector3(40, 17, 0), c, 0.35);
-        handle.position.copy(c);
-      });
-      return;
-    }
-    case 'db': {
-      const hand = p.hand;
-      const db = new Group();
-      db.userData.held = true;
-      db.add(zRod(0, 0, 4.6, 0.9, m.iron2));
-      const hex = new CylinderGeometry(3.4, 3.4, 2.6, 6);
-      for (const z of [-4.6, 4.6]) {
-        const plate = mesh(hex, m.iron);
-        plate.rotation.x = Math.PI / 2;
-        plate.position.z = z;
-        db.add(plate);
-      }
-      g.add(db);
-      dyn.push((b) => {
-        db.position.copy(handCenter(b, hand));
-        db.quaternion.setFromUnitVectors(Z, grips[hand].axis);
-      });
-      return;
-    }
-    case 'pack': {
-      const both = p.hand === 'both';
-      const i = both ? 0 : (p.hand as 0 | 1);
-      const pack = new Group();
-      pack.userData.held = true;
-      pack.add(rbox(13.6, 16, 8, m.pack, 3));
-      pack.add(put(rbox(9.2, 6, 2.4, m.pack2, 1), 0, -3.2, 4.2));
-      pack.add(put(rbox(5, 2.4, 2, m.pack2, 0.9), 0, 8.6));
-      g.add(pack);
-      // Рюкзак всегда висит отвесно: на лямке под рукой, а двумя ладонями — между ними.
-      const drop = p.hold === 'chest' ? 1 : p.hold === 'press' ? 3.5 : -10.5;
-      if (both) pack.rotation.y = Math.PI / 2;
-      dyn.push((b) => {
-        const hc = both ? handCenter(b, 0).add(handCenter(b, 1)).multiplyScalar(0.5) : handCenter(b, i);
-        pack.position.copy(hc);
-        pack.position.y += drop;
-      });
-      return;
-    }
-  }
-}
 
 // ---------- Кадр ----------
 interface Info {
@@ -374,6 +147,7 @@ let hemi: HemisphereLight;
 let shadowMat: ShadowMaterial;
 let disc: Mesh;
 let discMat: MeshBasicMaterial;
+let floor: Mesh;
 let theme = '';
 let shownId: AnimId | null = null;
 let rw = 0;
@@ -428,12 +202,13 @@ function init(body: Anatomy): boolean {
   key.shadow.mapSize.set(1024, 1024);
   key.shadow.bias = -0.0004;
   key.shadow.normalBias = 0.6;
+  key.shadow.radius = 3.5;
   rim = new DirectionalLight(0xffffff, 0.9);
   scene.add(hemi, key, key.target, rim, rim.target);
 
   // Пол: только мягкая тень и лёгкое пятно под атлетом — фон берётся из темы приложения.
   shadowMat = new ShadowMaterial({ opacity: 0.2, depthWrite: false });
-  const floor = new Mesh(new PlaneGeometry(1200, 1200), shadowMat);
+  floor = new Mesh(new PlaneGeometry(1200, 1200), shadowMat);
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   floor.renderOrder = 1;
@@ -466,12 +241,11 @@ function applyTheme() {
   const t = darkQuery?.matches ? 'dark' : 'light';
   if (t === theme) return;
   theme = t;
-  const p = t === 'dark' ? DARK : LIGHT;
-  for (const k of Object.keys(p) as (keyof Pal)[]) mats[k].color.set(p[k]);
-  shadowMat.opacity = t === 'dark' ? 0.42 : 0.2;
+  paint(mats, t === 'dark');
+  shadowMat.opacity = t === 'dark' ? 0.42 : 0.14;
   discMat.color.set(t === 'dark' ? 0xffffff : 0x000000);
   discMat.opacity = t === 'dark' ? 0.05 : 0.06;
-  hemi.intensity = t === 'dark' ? 1.6 : 2.0;
+  hemi.intensity = t === 'dark' ? 1.8 : 2.3;
 }
 
 function infoOf(id: AnimId): Info {
@@ -496,9 +270,6 @@ function show(id: AnimId, info: Info) {
   shownId = id;
   const c = info.center;
   const R = info.radius + 12;
-  // Свет со стороны камеры: освещена видимая сторона, а тень уходит за атлета.
-  const side = info.yaw < 0 ? -1 : 1;
-  key.position.set(c.x + side * 50, c.y + 160, c.z + 85);
   key.target.position.copy(c);
   key.shadow.camera.left = -R;
   key.shadow.camera.right = R;
@@ -507,10 +278,20 @@ function show(id: AnimId, info: Info) {
   key.shadow.camera.near = 1;
   key.shadow.camera.far = 500;
   key.shadow.camera.updateProjectionMatrix();
-  rim.position.set(c.x - side * 90, c.y + 60, c.z - 100);
   rim.target.position.copy(c);
   disc.position.set(c.x, 0.02, c.z);
   disc.scale.setScalar(R * 2.2);
+}
+
+/** Свет стоит со стороны камеры и поворачивается вместе с ней: видимая сторона всегда освещена, а тень уходит за атлета. */
+function lightFrom(info: Info, yaw: number) {
+  const c = info.center;
+  const side = info.yaw < 0 ? -1 : 1;
+  const a = yaw - info.yaw;
+  const put = (l: DirectionalLight, x: number, y: number, z: number) =>
+    l.position.set(c.x + x * Math.cos(a) + z * Math.sin(a), c.y + y, c.z + z * Math.cos(a) - x * Math.sin(a));
+  put(key, side * 50, 160, 85);
+  put(rim, -side * 90, 60, -100);
 }
 
 function aim(info: Info, yaw: number, aspect: number) {
@@ -563,6 +344,9 @@ function draw(v: View, now: number) {
   setHot(v.hot, v.id === 'stand');
   for (const f of info.built.dyn) f(b);
   show(v.id, info);
+  lightFrom(info, v.yaw);
+  // На схеме мышц длинная тень только мешает.
+  floor.visible = v.hot === v.id;
   aim(v.thumb ? { ...info, pts: thumbPts(v.id, b, info.built) } : info, v.yaw, v.w / v.h);
   if (v.w > rw || v.h > rh) {
     rw = Math.max(rw, v.w);
@@ -642,6 +426,8 @@ if (import.meta.env.DEV) {
     setHot(id);
     for (const f of info.built.dyn) f(b);
     show(id, info);
+    lightFrom(info, yaw ?? info.yaw);
+    floor.visible = true;
     aim({ ...info, el: o.el ?? info.el }, yaw ?? info.yaw, w / h);
     if (o.at) {
       const dir = camera.position.clone();
