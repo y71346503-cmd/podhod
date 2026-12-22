@@ -89,6 +89,8 @@ export function unlockVoice() {
   }
 }
 
+export const hush = () => synth()?.cancel();
+
 export function speak(text: string) {
   const s = synth();
   if (!voiceOn || !s) return;
@@ -164,4 +166,25 @@ export function useNow(ms: number): number {
 export function useYerevan() {
   const now = useNow(30_000);
   return yerevanNow(new Date(now));
+}
+
+// ---------- Наклон телефона ----------
+type TiltAPI = typeof DeviceOrientationEvent & { requestPermission?: () => Promise<'granted' | 'denied'> };
+
+/** Вызывать из нажатия. На iPhone телефон спросит разрешение; откажет — меряем без поправки на наклон. */
+export async function watchTilt(cb: (frontUp: number | null) => void): Promise<() => void> {
+  const api = (window as unknown as { DeviceOrientationEvent?: TiltAPI }).DeviceOrientationEvent;
+  if (!api) return () => {};
+  try {
+    if (api.requestPermission && (await api.requestPermission()) !== 'granted') return () => {};
+  } catch {
+    return () => {};
+  }
+  const on = (e: DeviceOrientationEvent) => {
+    // Прямо стоящий телефон — 90°. Отклонён назад — передняя камера смотрит вверх.
+    const flat = (screen.orientation?.angle ?? 0) % 180 !== 0;
+    cb(e.beta == null || flat ? null : 90 - e.beta);
+  };
+  window.addEventListener('deviceorientation', on);
+  return () => window.removeEventListener('deviceorientation', on);
 }

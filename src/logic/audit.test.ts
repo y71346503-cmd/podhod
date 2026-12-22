@@ -53,6 +53,12 @@ describe('запись текстом', () => {
     expect(stepsOn(profile, ws, [], '2026-12-25').push).toBe(3);
     expect(stepsOn(profile, [full('2026-12-23', [10, 9])], [], '2026-12-25').push).toBe(2);
   });
+
+  it('запись за вчера берёт ступень того дня, а не сегодняшнюю', () => {
+    const ws = [full('2026-12-23', [15, 15])];
+    expect(stepsOn(profile, ws, [], '2026-12-22').push).toBe(2);
+    expect(stepsOn(profile, ws, [], '2026-12-24').push).toBe(3);
+  });
   it('время планки: 1:30, минута тридцать, 1 минута 30', () => {
     expect(sets('планка 1:30')).toEqual([90]);
     expect(sets('планка минута тридцать')).toEqual([90]);

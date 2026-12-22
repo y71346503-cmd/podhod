@@ -1,9 +1,10 @@
 // Настройки за шестерёнкой.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { db, updateSettings, type Settings } from '../db/db';
 import type { LocalNow } from '../logic/dates';
 import type { AppData } from './data';
-import { Seg, Sheet, NumberInput } from './kit';
+import { Seg, Sheet, NumberInput, useToast } from './kit';
+import { CAMERA_MB, cameraSaved, forgetCamera } from '../camera/files';
 import { DayPicker } from './Onboarding';
 import { hasRussianVoice, setVoice, speak } from './device';
 import { CalendarBlock, BackupBlock } from './Backup';
@@ -73,6 +74,8 @@ export function SettingsSheet({ data, settings, now, onClose }: { data: AppData;
         </p>
       </div>
 
+      <CameraRow />
+
       <div className="card">
         <CalendarBlock settings={settings} now={now} />
       </div>
@@ -88,6 +91,10 @@ export function SettingsSheet({ data, settings, now, onClose }: { data: AppData;
           3D-тело: <a href="https://github.com/Charleeh/ecorche" target="_blank" rel="noreferrer">Écorché</a> по данным BodyParts3D
           (The Database Center for Life Science) и Z-Anatomy, изменено.
           Лицензия <a href="https://creativecommons.org/licenses/by-sa/4.0/deed.ru" target="_blank" rel="noreferrer">CC BY-SA 4.0</a>.
+        </p>
+        <p className="small">
+          Камера: <a href="https://ai.google.dev/edge/mediapipe" target="_blank" rel="noreferrer">MediaPipe</a> (Google), отправка статистики убрана.
+          Лицензия <a href={`${import.meta.env.BASE_URL}licenses/apache-2.0.txt`} target="_blank" rel="noreferrer">Apache 2.0</a>.
         </p>
         {!confirmReset ? (
           <button className="btn quiet" onClick={() => setConfirmReset(true)}>Стереть всё и начать заново</button>
@@ -110,5 +117,33 @@ export function SettingsSheet({ data, settings, now, onClose }: { data: AppData;
         )}
       </div>
     </Sheet>
+  );
+}
+
+/** Сколько места занимает камера. Пока её не включали, показывать нечего. */
+function CameraRow() {
+  const toast = useToast();
+  const [saved, setSaved] = useState(false);
+  useEffect(() => void cameraSaved().then(setSaved), []);
+  if (!saved) return null;
+  return (
+    <div className="card">
+      <div className="row between">
+        <div>
+          <p>Камера</p>
+          <p className="small">{CAMERA_MB} МБ на телефоне, работает без интернета</p>
+        </div>
+        <button
+          className="btn quiet"
+          onClick={async () => {
+            await forgetCamera();
+            setSaved(false);
+            toast({ text: 'Удалил файлы камеры. Включишь её — скачаются снова.' });
+          }}
+        >
+          Удалить
+        </button>
+      </div>
+    </div>
   );
 }

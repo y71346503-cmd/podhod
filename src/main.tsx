@@ -5,9 +5,11 @@ import { startUpdates } from './update';
 import { Crash } from './ui/Crash';
 import { Gallery } from './ui/Gallery';
 import { ToastProvider } from './ui/kit';
+import { followTextSize } from './ui/textSize';
 import './styles.css';
 
 startUpdates();
+followTextSize();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

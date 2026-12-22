@@ -1,6 +1,7 @@
 // Карточка упражнения: анимация, мышцы, техника, ошибки, дыхание и лестница ступеней.
 import { useState } from 'react';
 import { GYM, HOME, exArea, exName, isGym, stepDef, type ExId } from '../logic/exercises';
+import { exLoad } from '../logic/muscles';
 import { MUSCLE_RU, TECH } from '../logic/technique';
 import { Athlete } from './Athlete';
 import { Sheet } from './kit';
@@ -29,7 +30,7 @@ export function ExerciseSheet({ ex, step, onClose }: { ex: ExId; step?: number; 
           <div className="card tight">
             <h3 className="section-title">Мышцы</h3>
             <div className="muscles">
-              <MuscleMap id={scheme} main={t.main} also={t.also} />
+              <MuscleMap load={exLoad(scheme)} />
               <div className="stack" style={{ gap: 6 }}>
                 <p className="small">
                   <span className="mm-dot main" />

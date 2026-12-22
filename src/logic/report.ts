@@ -2,6 +2,7 @@
 import { addDays, formatDay, formatShort, WEEKDAYS, type YMD } from './dates';
 import { HOME, HOME_CODES, exName, isHome, type ExId } from './exercises';
 import { averageProtein, proteinRange, type FoodEntry } from './protein';
+import { PART_RU, PARTS, type Part, type ScanResult } from './pose/scan';
 import type { Feel, Pain, ProgramState, StrengthTest, Walk, WorkoutLog } from './program';
 
 export const CLAUDE_REQUEST =
@@ -17,14 +18,22 @@ export interface Measure {
   date: YMD;
   chest?: number | null;
   arm?: number | null;
+  /** Замер камерой: хранится отдельно, с лентой его не сравниваем */
+  scan?: ScanResult | null;
 }
+
+const pair = (xs: (number | null | undefined)[]) => {
+  const ns = xs.filter((x): x is number => x != null);
+  if (!ns.length) return null;
+  return { was: ns.length > 1 ? ns[0] : null, now: ns[ns.length - 1] };
+};
 
 /** Первый и последний замер одного места. null — ещё не меряли; was: null — замер пока один. */
 export function measurePair(ms: Measure[], key: 'chest' | 'arm'): { was: number | null; now: number } | null {
-  const xs = ms.map((m) => m[key]).filter((x): x is number => x != null);
-  if (!xs.length) return null;
-  return { was: xs.length > 1 ? xs[0] : null, now: xs[xs.length - 1] };
+  return pair(ms.map((m) => m[key]));
 }
+/** То же по замерам камерой. */
+export const scanPair = (ms: Measure[], key: Part) => pair(ms.map((m) => m.scan?.[key]));
 
 export interface ReportInput {
   today: YMD;
@@ -110,6 +119,11 @@ export function buildReport(r: ReportInput): string {
   if (ms.length) {
     out.push('Обхваты:');
     for (const m of ms) out.push(`- ${formatShort(m.date)}: грудь ${m.chest ?? '—'} см, рука ${m.arm ?? '—'} см`);
+  }
+  const scans = r.measures.filter((m) => m.scan);
+  if (scans.length) {
+    out.push('Замеры камерой телефона (погрешность 2–3 см, рука расслаблена):');
+    for (const m of scans) out.push(`- ${formatShort(m.date)}: ${PARTS.map((k) => `${PART_RU[k].toLowerCase()} ${m.scan![k]}`).join(', ')} см`);
   }
   out.push('');
   out.push('Ступени по кодам:');

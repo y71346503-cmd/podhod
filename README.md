@@ -18,4 +18,14 @@ npm run icons    # перерисовать иконки
 `src/three/athlete.bin` собран из анатомической модели Écorché: `node scripts/athlete/build.mjs путь/к/ecorche.glb`.
 Модель — под лицензией CC BY-SA 4.0, авторы и изменения: [src/three/athlete.LICENSE.md](src/three/athlete.LICENSE.md).
 
+## Камера
+
+Счёт повторов, таймер планки и замеры в сантиметрах. Позу находит MediaPipe Pose Landmarker прямо на телефоне;
+видео и снимки не сохраняются и никуда не отправляются. Файлы камеры (около 20 МБ) скачиваются один раз и только тому, кто её включил.
+Из библиотеки при сборке вырезается отправка статистики: [scripts/camera/private.ts](scripts/camera/private.ts).
+Лицензия Apache 2.0, что изменено: [src/camera/LICENSE.md](src/camera/LICENSE.md).
+
+Счёт — `src/logic/pose/counter.ts`, замеры — `src/logic/pose/scan.ts`. Тесты гоняют их по записям точек тела
+3D-атлета (`scripts/camera/poses.json`): фотографий и видео людей в проекте нет.
+
 Публикация: при каждом push в `main` GitHub Actions собирает сайт и выкладывает на GitHub Pages.

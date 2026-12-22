@@ -1,26 +1,30 @@
 // Экран «Сегодня»: одно действие на сегодня.
 import { useMemo, useState } from 'react';
 import { db, updateSettings, type Settings } from '../db/db';
-import { formatDay, formatShort, WEEKDAYS_FULL, type LocalNow } from '../logic/dates';
+import { addDays, formatDay, formatShort, isoWeekday, WEEKDAYS_FULL, type LocalNow, type YMD } from '../logic/dates';
 import { setsLine } from '../logic/summary';
 import { exArea, exName, exScheme, HOME, isHome, type ExId } from '../logic/exercises';
+import { topMuscles, workLoad } from '../logic/muscles';
 import { GYM_INFO } from '../logic/places';
 import {
   buildPlan,
   dayStatus,
   deriveState,
+  nextWorkout,
   painUntil,
   programWeek,
   stepsOn,
   weekProgress,
   type Version,
+  type Walk,
 } from '../logic/program';
 import { VERSION_RU } from '../logic/report';
 import type { AppData } from './data';
 import { isSick, profileOf } from './data';
 import { Athlete } from './Athlete';
 import { ExerciseSheet } from './ExerciseSheet';
-import { Icon, useLock, useToast } from './kit';
+import { Icon, Seg, Sheet, useLock, useToast } from './kit';
+import { MuscleMap } from './MuscleMap';
 import { TextLog } from './TextLog';
 import { startSession } from './Workout';
 
@@ -38,31 +42,36 @@ const PLAN_TITLE: Record<Version, string> = {
 
 export const SORE_TEXT = 'Через 1–2 дня мышцы могут ныть. Это нормально и проходит само.';
 
-function WalkButtons({ today, data }: { today: string; data: AppData }) {
+const DAY_OPTS = (today: YMD, from: YMD) =>
+  [0, 1, 2]
+    .map((n) => ({ value: addDays(today, -n), label: n === 0 ? 'Сегодня' : n === 1 ? 'Вчера' : 'Позавчера' }))
+    .filter((d) => d.value === today || d.value >= from);
+
+/** Прогулка или поход: за сегодня, вчера или позавчера. */
+function WalkSheet({ today, startDate, walks, onClose }: { today: YMD; startDate: YMD; walks: Walk[]; onClose: () => void }) {
   const toast = useToast();
-  const [open, setOpen] = useState(false);
   const lock = useLock();
-  const done = data.walks.filter((w) => w.date === today);
-  async function add(kind: 'walk' | 'hike') {
-    const id = await db.walks.add({ date: today, kind });
-    setOpen(false);
-    toast({ text: kind === 'hike' ? 'Записал поход. Завтра без ног.' : 'Записал прогулку.', action: { label: 'Отменить', run: () => void db.walks.delete(id) } });
+  const [date, setDate] = useState(today);
+  const done = walks.filter((w) => w.date === date);
+  // Одно и то же за день второй раз не пишем.
+  const has = (kind: Walk['kind']) => done.some((w) => w.kind === kind);
+  async function add(kind: Walk['kind']) {
+    const id = await db.walks.add({ date, kind });
+    const legs = kind === 'hike' && date === today ? ' Завтра без ног.' : kind === 'hike' && date === addDays(today, -1) ? ' Сегодня без ног.' : '';
+    toast({ text: (kind === 'hike' ? 'Записал поход.' : 'Записал прогулку.') + legs, action: { label: 'Отменить', run: () => void db.walks.delete(id) } });
+    onClose();
   }
-  if (done.length)
-    return <p className="small">Записано: {done.map((w) => (w.kind === 'hike' ? 'поход' : 'прогулка')).join(', ')}.</p>;
-  if (!open)
-    return (
-      <button className="btn block" onClick={() => setOpen(true)}>
-        Был поход или прогулка
-      </button>
-    );
   return (
-    <div className="row">
-      <button className="btn grow" onClick={() => void lock(() => add('walk'))}>Прогулка</button>
-      <button className="btn grow" onClick={() => void lock(() => add('hike'))}>Поход</button>
-    </div>
+    <Sheet title="Прогулка или поход" onClose={onClose}>
+      <Seg value={date} label="Когда" onChange={setDate} options={DAY_OPTS(today, startDate)} />
+      {done.length > 0 && <p className="note">Уже записано: {done.map((w) => WALK_RU[w.kind]).join(', ')}.</p>}
+      <button className="btn block" disabled={has('walk')} onClick={() => void lock(() => add('walk'))}>Прогулка</button>
+      <button className="btn block" disabled={has('hike')} onClick={() => void lock(() => add('hike'))}>Поход</button>
+      <p className="small">После похода ноги день отдыхают: упражнений на них в тренировке не будет.</p>
+    </Sheet>
   );
 }
+const WALK_RU: Record<Walk['kind'], string> = { walk: 'прогулка', hike: 'поход' };
 
 export function Today({ data, settings, now, onSettings }: { data: AppData; settings: Settings; now: LocalNow; onSettings: () => void }) {
   const toast = useToast();
@@ -77,6 +86,7 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
   const [energy, setEnergy] = useState<Version | null>(null);
   const [makeUp, setMakeUp] = useState(false);
   const [textOpen, setTextOpen] = useState(false);
+  const [walkOpen, setWalkOpen] = useState(false);
   const [info, setInfo] = useState<{ ex: ExId; step: number } | null>(null);
 
   const plan = useMemo(
@@ -88,9 +98,26 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
   );
 
   const todays = data.workouts.filter((w) => w.date === today);
+  const worked = todays.flatMap((w) => w.entries.filter((e) => e.sets.length));
   const walkedToday = data.walks.some((w) => w.date === today);
   const showSore = !settings.sorenessShown && data.workouts.length > 0;
+  const nextDay = nextWorkout(settings.days, data.workouts, today);
+  const next = nextDay && (nextDay === addDays(today, 1) ? 'завтра' : `${WEEKDAYS_FULL[isoWeekday(nextDay) - 1]}, ${formatShort(nextDay)}`);
+  // Вчерашняя полная тренировка: показываем, какие мышцы сейчас восстанавливаются.
+  const resting = data.workouts.filter((w) => w.date === addDays(today, -1) && w.version === 'full').flatMap((w) => w.entries.filter((e) => e.sets.length));
   const canTrain = status.kind === 'train' || (status.kind === 'rest' && makeUp);
+  // Пока силы не выбраны, показываем, что поработает на полной тренировке.
+  const ahead = useMemo(
+    () =>
+      canTrain && !energy
+        ? buildPlan({ profile, state, workouts: data.workouts, pains: data.pains, walks: data.walks, date: today, version: 'full' }).items.map((i) => ({
+            ex: i.ex,
+            step: i.step,
+            sets: Array.from({ length: i.sets }, () => ({ reps: i.target })),
+          }))
+        : [],
+    [canTrain, energy, state, data.workouts, data.pains, data.walks, today], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   async function sickOn() {
     await updateSettings({ pauses: [...settings.pauses, { from: today }] });
@@ -146,6 +173,7 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
               ))}
             </div>
           ))}
+          {worked.length > 0 && <MuscleMap load={workLoad(worked)} />}
           {showSore && (
             <div className="note">
               <p>{SORE_TEXT}</p>
@@ -154,7 +182,9 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
               </button>
             </div>
           )}
-          <WalkButtons today={today} data={data} />
+          {walkedToday && <p className="small">Записано: {data.walks.filter((w) => w.date === today).map((w) => WALK_RU[w.kind]).join(', ')}.</p>}
+          {!walkedToday && <button className="btn block" onClick={() => setWalkOpen(true)}>Был поход или прогулка</button>}
+          {next && <p className="small">Следующая тренировка: {next}.</p>}
         </div>
       )}
 
@@ -165,7 +195,15 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
             {status.reason === 'after-full' ? 'Вчера была тренировка — мышцы растут на отдыхе. ' : ''}
             {walkedToday ? 'Движение на сегодня есть. Дальше отдыхай.' : 'Прогулка 20–30 минут — лучшее, что можно сделать сегодня.'}
           </p>
-          <WalkButtons today={today} data={data} />
+          {resting.length > 0 && (
+            <>
+              <MuscleMap load={workLoad(resting)} />
+              <p className="small center">Красным — что сейчас отдыхает</p>
+            </>
+          )}
+          {walkedToday && <p className="small">Записано: {data.walks.filter((w) => w.date === today).map((w) => WALK_RU[w.kind]).join(', ')}.</p>}
+          {!walkedToday && <button className="btn block" onClick={() => setWalkOpen(true)}>Был поход или прогулка</button>}
+          {next && <p className="small">Следующая тренировка: {next}.</p>}
           {status.canMakeUp && (
             <button className="btn ghost" onClick={() => setMakeUp(true)}>Потренироваться сегодня</button>
           )}
@@ -185,6 +223,14 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
               ))}
             </div>
           </div>
+
+          {!plan && ahead.length > 0 && (
+            <div className="card">
+              <h2>Сегодня в работе</h2>
+              <MuscleMap load={workLoad(ahead)} />
+              <p className="small center">{topMuscles(ahead, 4)}</p>
+            </div>
+          )}
 
           {plan && (
             <div className="card">
@@ -245,11 +291,20 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
       {status.kind !== 'sick' && (
         <div className="row wrap" style={{ justifyContent: 'center', gap: 4 }}>
           <button className="btn ghost" onClick={() => setTextOpen(true)}>Записать текстом</button>
+          {(canTrain || walkedToday) && <button className="btn ghost" onClick={() => setWalkOpen(true)}>Был поход</button>}
           <button className="btn ghost" onClick={() => void sickOn()}>Болею</button>
         </div>
       )}
 
-      {textOpen && <TextLog today={today} steps={stepsOn(profile, data.workouts, data.plans, today)} onClose={() => setTextOpen(false)} />}
+      {textOpen && (
+        <TextLog
+          today={today}
+          days={DAY_OPTS(today, settings.startDate)}
+          stepsOn={(d) => stepsOn(profile, data.workouts, data.plans, d)}
+          onClose={() => setTextOpen(false)}
+        />
+      )}
+      {walkOpen && <WalkSheet today={today} startDate={settings.startDate} walks={data.walks} onClose={() => setWalkOpen(false)} />}
       {info && <ExerciseSheet ex={info.ex} step={isHome(info.ex) ? info.step : undefined} onClose={() => setInfo(null)} />}
     </div>
   );

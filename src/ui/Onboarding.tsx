@@ -5,7 +5,7 @@ import { WEEKDAYS, yerevanNow } from '../logic/dates';
 import { HOME, HOME_CODES, type HomeCode } from '../logic/exercises';
 import { placeFromTest, toggleDay } from '../logic/program';
 import { elapsedSec } from '../logic/timer';
-import { NumberInput, Seg } from './kit';
+import { Icon, NumberInput, Seg } from './kit';
 import { useNow } from './device';
 
 export const TEST_HINT = 'Остановись, когда техника начала ломаться. До отказа не надо.';
@@ -36,13 +36,13 @@ export function DayPicker({ days, onChange }: { days: number[]; onChange: (d: nu
 }
 
 /** Секундомер для планки: «Засечь» → «Стоп» записывает секунды. */
-export function PlankTimer({ onStop }: { onStop: (sec: number) => void }) {
+export function PlankTimer({ onStop, short }: { onStop: (sec: number) => void; /** Рядом ещё одна кнопка: надпись короче */ short?: boolean }) {
   const [start, setStart] = useState<number | null>(null);
   const now = useNow(250);
   if (start == null)
     return (
       <button type="button" className="btn outline" onClick={() => setStart(Date.now())}>
-        Засечь время
+        {short ? 'Засечь' : 'Засечь время'}
       </button>
     );
   return (
@@ -66,26 +66,46 @@ export interface TestValues {
   pullups: number | null;
 }
 
-export function TestFields({ v, set, hasBar }: { v: TestValues; set: (v: TestValues) => void; hasBar: boolean }) {
+export type CameraTest = 'push' | 'squat' | 'plank';
+
+/** onCamera — рядом с полем появляется кнопка «посчитать камерой». При первом запуске её нет: там важнее скорость. */
+export function TestFields({ v, set, hasBar, onCamera }: { v: TestValues; set: (v: TestValues) => void; hasBar: boolean; onCamera?: (t: CameraTest) => void }) {
+  const cam = (t: CameraTest, label: string) =>
+    onCamera && (
+      <button type="button" className="btn outline cam-btn" onClick={() => onCamera(t)} aria-label={label}>
+        <Icon name="camera" />
+      </button>
+    );
   return (
     <div className="stack">
       <p className="note">{TEST_HINT}</p>
       <div className="field">
         <label htmlFor="t-push">Отжимания, сколько раз</label>
-        <NumberInput id="t-push" max={200} value={v.push} onChange={(x) => set({ ...v, push: x })} placeholder="например, 8" />
+        <div className="row">
+          <div className="grow">
+            <NumberInput id="t-push" max={200} value={v.push} onChange={(x) => set({ ...v, push: x })} placeholder="например, 8" />
+          </div>
+          {cam('push', 'Посчитать отжимания камерой')}
+        </div>
         <span className="small">Обычные, от пола. Ни одного — ставь 0.</span>
       </div>
       <div className="field">
         <label htmlFor="t-squat">Приседания, сколько раз</label>
-        <NumberInput id="t-squat" max={500} value={v.squat} onChange={(x) => set({ ...v, squat: x })} placeholder="например, 20" />
+        <div className="row">
+          <div className="grow">
+            <NumberInput id="t-squat" max={500} value={v.squat} onChange={(x) => set({ ...v, squat: x })} placeholder="например, 20" />
+          </div>
+          {cam('squat', 'Посчитать приседания камерой')}
+        </div>
       </div>
       <div className="field">
         <label htmlFor="t-plank">Планка, секунды</label>
         <div className="row">
           <div className="grow">
-            <NumberInput id="t-plank" max={1200} value={v.plank} onChange={(x) => set({ ...v, plank: x })} placeholder="например, 30" />
+            <NumberInput id="t-plank" max={1200} value={v.plank} onChange={(x) => set({ ...v, plank: x })} placeholder="секунд" />
           </div>
-          <PlankTimer onStop={(s) => set({ ...v, plank: s })} />
+          <PlankTimer short={!!onCamera} onStop={(s) => set({ ...v, plank: s })} />
+          {cam('plank', 'Засечь планку камерой')}
         </div>
       </div>
       {hasBar && (
@@ -216,7 +236,7 @@ function Steps({ initial }: { initial: Draft }) {
 
       {step === 1 && (
         <>
-          <h2 style={{ fontSize: 24 }}>В какие дни тренируемся?</h2>
+          <h2 className="h2-big">В какие дни тренируемся?</h2>
           <div className="card">
             <DayPicker days={days} onChange={setDays} />
           </div>
@@ -229,7 +249,7 @@ function Steps({ initial }: { initial: Draft }) {
 
       {step === 2 && (
         <>
-          <h2 style={{ fontSize: 24 }}>Короткий тест силы</h2>
+          <h2 className="h2-big">Короткий тест силы</h2>
           <div className="card">
             <div className="switch-row">
               <span>Есть турник дома или рядом?</span>
@@ -248,12 +268,12 @@ function Steps({ initial }: { initial: Draft }) {
 
       {step === 3 && steps && (
         <>
-          <h2 style={{ fontSize: 24 }}>Твои стартовые ступени</h2>
+          <h2 className="h2-big">Твои стартовые ступени</h2>
           <div className="card">
             <div className="list">
               {HOME_CODES.map((c: HomeCode) => (
                 <div className="list-item" key={c}>
-                  <span className="badge" style={{ minWidth: 62, textAlign: 'center' }}>{HOME[c].area}</span>
+                  <span className="badge" style={{ minWidth: 'calc(62px * var(--fs))', textAlign: 'center' }}>{HOME[c].area}</span>
                   <span className="grow title">{HOME[c].steps[steps[c] - 1].name}</span>
                   <span className="small num">{steps[c]}/{HOME[c].steps.length}</span>
                 </div>

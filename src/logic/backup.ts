@@ -1,5 +1,6 @@
 // Копия данных в JSON и проверка перед восстановлением.
 import { GYM, HOME, HOME_CODES, type HomeCode } from './exercises';
+import { PARTS } from './pose/scan';
 
 export const BACKUP_APP = 'podhod';
 export const TABLES = [
@@ -72,7 +73,7 @@ const VALID: Record<TableName, (r: Row) => boolean> = {
   walks: (r) => day(r.date) && (r.kind === 'walk' || r.kind === 'hike'),
   pains: (r) => day(r.date) && exId(r.ex),
   tests: (r) => day(r.date) && num(r.push) && num(r.squat) && num(r.plank) && optNum(r.pullups),
-  measures: (r) => day(r.date) && optNum(r.chest) && optNum(r.arm),
+  measures: (r) => day(r.date) && optNum(r.chest) && optNum(r.arm) && (r.scan == null || (isRow(r.scan) && PARTS.every((k) => num((r.scan as Row)[k])))),
   meta: (r) => str(r.key),
 };
 

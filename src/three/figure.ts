@@ -2,7 +2,7 @@
 import { Bone, BufferAttribute, BufferGeometry, Color, Group, MeshStandardMaterial, Skeleton, SkinnedMesh, Vector3, type Material } from 'three';
 import { ANIMS, type AnimId } from '../logic/poses';
 import { PALM } from '../logic/rig';
-import { TECH, type Technique } from '../logic/technique';
+import type { Load } from '../logic/muscles';
 import type { Anatomy } from './athlete';
 import type { Body3 } from './body';
 import { BONES } from './bones';
@@ -31,15 +31,15 @@ const flags = () => ({ value: new Array<number>(GROUPS.length).fill(0) });
 const hot = { uMain: flags(), uAlso: flags(), uRed: { value: RED }, uRed2: { value: RED2 }, uPal: { value: PALETTE }, uCalm: { value: 0 } };
 
 /**
- * Какие мышцы подсветить в этом упражнении. У разминки и растяжки подсветки нет.
+ * Какие мышцы подсветить и насколько ярко. У разминки и растяжки подсветки нет.
  * calm — остальные мышцы почти без цвета: на схеме спереди и сзади важны только красные.
  */
-export function setHot(id: AnimId, calm = false) {
+export function setHot(load: Load, calm = false) {
   hot.uCalm.value = calm ? 1 : 0;
-  const t = (TECH as Partial<Record<string, Technique>>)[id];
   GROUPS.forEach((g, i) => {
-    hot.uMain.value[i] = t?.main.includes(g) ? 1 : 0;
-    hot.uAlso.value[i] = t?.also.includes(g) ? 1 : 0;
+    const v = load[g] ?? 0;
+    hot.uMain.value[i] = Math.max(0, v * 2 - 1);
+    hot.uAlso.value[i] = v > 0 ? 1 : 0;
   });
 }
 
@@ -72,7 +72,7 @@ int pg = int(aPaint.y + 0.5) - 1;
 float hotA = pg >= 0 ? uMain[pg] : 0.0;
 float hotB = pg >= 0 ? uAlso[pg] : 0.0;
 vec3 rest = mix(uPal[pc], uPal[0] * 0.93, pc > 1 ? uCalm * 0.86 : 0.0);
-vCol = vec4(mix(mix(rest, uRed2, hotB * 0.92), uRed, hotA * 0.96), hotA + hotB * 0.35);
+vCol = vec4(mix(mix(rest, uRed2, hotB * 0.92), uRed, hotA * 0.96), max(hotA, hotB * 0.35));
 vSkin = vec4(aPaint.zw / 255.0, aLine.x / 400.0, aLine.y * ${(1.5 / 255).toFixed(6)});`,
       );
     sh.fragmentShader = sh.fragmentShader

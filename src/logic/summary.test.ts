@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WorkoutLog } from './program';
-import { monthGrid, plural, REPS, sayTarget, setsText, shiftMonth, summarize, totals } from './summary';
+import { monthGrid, plural, REPS, sayTarget, setsText, shiftMonth, summarize, totals, lastTime } from './summary';
 
 const w = (ts: number, entries: WorkoutLog['entries'], min?: number): WorkoutLog => ({ date: '2026-12-01', ts, version: 'full', entries, min });
 
@@ -76,5 +76,23 @@ describe('голос', () => {
   it('первый подход и следующий', () => {
     expect(sayTarget('Присед', 12, false, 3, 0)).toBe('Присед. 3 подхода по 12 повторов.');
     expect(sayTarget('Планка 30 секунд', 30, true, 2, 1)).toBe('Подход 2. 30 секунд.');
+  });
+});
+
+describe('прошлый раз', () => {
+  const log = (ts: number, entries: WorkoutLog['entries']): WorkoutLog => ({ date: '2026-12-01', ts, version: 'full', entries });
+  const h = [
+    log(1000, [{ ex: 'push', step: 2, sets: [{ reps: 8 }, { reps: 7 }] }]),
+    log(3000, [{ ex: 'push', step: 3, sets: [{ reps: 6 }] }]),
+    log(2000, [{ ex: 'push', step: 2, sets: [{ reps: 12 }, { reps: 10 }] }, { ex: 'g_bench', sets: [{ reps: 10, kg: 12.5 }] }]),
+    log(9000, [{ ex: 'push', step: 2, sets: [{ reps: 99 }] }]),
+  ];
+  it('берёт последний раз на этой же ступени и не заглядывает вперёд', () => {
+    expect(lastTime('push', 2, 5000, h)).toBe('12, 10');
+    expect(lastTime('push', 3, 5000, h)).toBe('6');
+  });
+  it('в зале показывает вес, а если не делал — ничего', () => {
+    expect(lastTime('g_bench', undefined, 5000, h)).toBe('10 по\u00a012,5\u00a0кг');
+    expect(lastTime('push', 4, 5000, h)).toBeNull();
   });
 });

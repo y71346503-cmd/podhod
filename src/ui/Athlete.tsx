@@ -2,6 +2,7 @@
 // недоступно, рисуем плоскую SVG-фигуру по тому же скелету.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ANIMS, SAMPLES, type Anim, type AnimId, type Prop } from '../logic/poses';
+import type { Load } from '../logic/muscles';
 import { samplePose, solve, type Skeleton, type V } from '../logic/rig';
 
 const ASPECT = 1.5;
@@ -442,8 +443,8 @@ interface AthleteProps {
   still?: boolean;
   label?: string;
   className?: string;
-  /** Чьи мышцы подсветить и с какой стороны смотреть, если не так, как в самом движении */
-  hot?: AnimId;
+  /** Схема мышц: что подсветить, если не так, как в самом движении */
+  hot?: Load;
   yaw?: number;
   /** Зеркально: другой бок, другая нога */
   flip?: boolean;
@@ -467,6 +468,7 @@ export function Athlete3D({ id, still = false, label, className = '', hot, yaw, 
   const ref = useRef<HTMLCanvasElement>(null);
   const fail = useRef(onFail);
   fail.current = onFail;
+  const glow = hot && JSON.stringify(hot);
   useEffect(() => {
     let handle: { dispose(): void } | null = null;
     let dead = false;
@@ -474,7 +476,7 @@ export function Athlete3D({ id, still = false, label, className = '', hot, yaw, 
       .then(async (m) => {
         const ok = await m.open();
         if (dead || !ref.current) return;
-        if (ok) handle = m.mount(ref.current, { id, hot, yaw, back, animate: !still && !reduceMotion(), interactive: !still, thumb: still && !hot, onFail: () => fail.current() });
+        if (ok) handle = m.mount(ref.current, { id, hot: glow ? (JSON.parse(glow) as Load) : undefined, yaw, back, animate: !still && !reduceMotion(), interactive: !still, thumb: still && !glow, onFail: () => fail.current() });
         if (!handle) fail.current();
       })
       .catch(() => {
@@ -484,7 +486,7 @@ export function Athlete3D({ id, still = false, label, className = '', hot, yaw, 
       dead = true;
       handle?.dispose();
     };
-  }, [id, still, hot, yaw, back]);
+  }, [id, still, glow, yaw, back]);
   return (
     <canvas
       ref={ref}

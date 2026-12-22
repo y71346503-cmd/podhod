@@ -23,9 +23,16 @@ function guessVersion(entries: ParsedEntry[]): Version {
   return n >= 4 ? 'full' : n === 3 ? 'short' : 'min';
 }
 
-export function TextLog({ today, steps, onClose }: { today: YMD; steps: Record<HomeCode, number>; onClose: () => void }) {
+export function TextLog({ today, days, stepsOn, onClose }: {
+  today: YMD;
+  days: { value: YMD; label: string }[];
+  /** Ступени на тот день, за который запись */
+  stepsOn: (date: YMD) => Record<HomeCode, number>;
+  onClose: () => void;
+}) {
   const toast = useToast();
   const lock = useLock();
+  const [date, setDate] = useState(today);
   const [text, setText] = useState('');
   const [entries, setEntries] = useState<ParsedEntry[] | null>(null);
   const [note, setNote] = useState('');
@@ -47,20 +54,22 @@ export function TextLog({ today, steps, onClose }: { today: YMD; steps: Record<H
 
   async function save() {
     if (!ready.length) return;
+    const steps = stepsOn(date);
     await db.workouts.add({
-      date: today,
-      ts: Date.now(),
+      date,
+      ts: date === today ? Date.now() : Date.parse(`${date}T12:00:00+04:00`),
       version,
       source: 'text',
       note: note.trim() || undefined,
       entries: ready.map((e) => ({ ex: e.ex, sets: e.sets, ...(isHome(e.ex) ? { step: steps[e.ex] } : {}) })),
     });
-    toast({ text: 'Записал. День засчитан.' });
+    toast({ text: date === today ? 'Записал. День засчитан.' : 'Записал. Тот день засчитан.' });
     onClose();
   }
 
   return (
     <Sheet title="Записать текстом" onClose={onClose}>
+      {days.length > 1 && <Seg value={date} label="Когда" onChange={setDate} options={days} />}
       <p className="small">Нажми микрофон на клавиатуре и надиктуй. Можно и напечатать.</p>
       <textarea
         className="input"
@@ -75,7 +84,7 @@ export function TextLog({ today, steps, onClose }: { today: YMD; steps: Record<H
 
       {entries && (
         <div className="stack">
-          <h3 style={{ fontSize: 19 }}>{entries.length ? 'Вот что я понял. Поправь, если надо:' : 'Не нашёл упражнений. Попробуй иначе.'}</h3>
+          <h3 className="h3-big">{entries.length ? 'Вот что я понял. Поправь, если надо:' : 'Не нашёл упражнений. Попробуй иначе.'}</h3>
           {entries.map((e, i) => (
             <div className="card" key={i}>
               <div className="row">

@@ -73,6 +73,13 @@ function compare(e: EntryLog, prev: EntryLog | undefined): string | null {
   return null;
 }
 
+/** «12, 10»: что вышло в прошлый раз на этой же ступени. null — ещё не делал. */
+export function lastTime(ex: ExId, step: number | undefined, startedAt: number, history: WorkoutLog[]): string | null {
+  const before = history.filter((w) => w.ts < startedAt).sort((a, b) => b.ts - a.ts);
+  const e = before.flatMap((w) => w.entries).find((x) => x.ex === ex && x.sets.length && (!isHome(ex) || (x.step ?? 1) === (step ?? 1)));
+  return e ? setsText(e) : null;
+}
+
 /** history — все сохранённые тренировки; сравниваем с последней до startedAt. */
 export function summarize(entries: EntryLog[], startedAt: number, minutes: number, history: WorkoutLog[]): Summary {
   const done = entries.filter((e) => e.sets.length);

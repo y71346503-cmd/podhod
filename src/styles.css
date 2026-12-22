@@ -16,6 +16,8 @@
   --tabbar: 64px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* Размер текста из настроек телефона (src/ui/textSize.ts). Крупные заголовки и цифры не растут. */
+  --fs: 1;
   --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
   color-scheme: light dark;
 }
@@ -47,7 +49,7 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font);
-  font-size: 17px;
+  font-size: calc(17px * var(--fs));
   line-height: 1.4;
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -91,7 +93,7 @@ textarea {
 input,
 select,
 textarea {
-  font-size: 17px;
+  font-size: calc(17px * var(--fs));
 }
 
 h1,
@@ -129,11 +131,11 @@ p {
 
 .sub {
   color: var(--muted);
-  font-size: 15px;
+  font-size: calc(15px * var(--fs));
 }
 
 .small {
-  font-size: 14px;
+  font-size: calc(14px * var(--fs));
   color: var(--muted);
 }
 
@@ -147,7 +149,7 @@ p {
 }
 
 .card h2 {
-  font-size: 20px;
+  font-size: calc(20px * var(--fs));
   font-weight: 700;
   letter-spacing: -0.01em;
 }
@@ -199,7 +201,7 @@ hr {
   border-radius: 14px;
   min-height: 52px;
   padding: 12px 18px;
-  font-size: 17px;
+  font-size: calc(17px * var(--fs));
   font-weight: 650;
   background: var(--surface-2);
   color: var(--text);
@@ -230,13 +232,13 @@ hr {
   background: var(--accent);
   color: var(--accent-ink);
   min-height: 60px;
-  font-size: 19px;
+  font-size: calc(19px * var(--fs));
   font-weight: 700;
 }
 
 .btn.big {
   min-height: 76px;
-  font-size: 24px;
+  font-size: calc(24px * var(--fs));
   border-radius: 20px;
 }
 
@@ -265,6 +267,7 @@ hr {
 
 .icon-btn {
   appearance: none;
+  flex: none;
   border: 0;
   background: transparent;
   width: 44px;
@@ -294,6 +297,7 @@ hr {
 
 .seg button {
   appearance: none;
+  min-width: 46px;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -324,14 +328,14 @@ hr {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 19px;
+  font-size: calc(19px * var(--fs));
   font-weight: 700;
   cursor: pointer;
   text-align: left;
 }
 
 .energy button span {
-  font-size: 15px;
+  font-size: calc(15px * var(--fs));
   font-weight: 500;
   color: var(--muted);
 }
@@ -345,7 +349,7 @@ hr {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
   gap: 3px;
-  margin: 0 -4px; /* чтобы каждый день был не уже 44 px */
+  margin: 0 -10px; /* чтобы и на iPhone SE каждый день был не уже 44 px */
 }
 
 .days button {
@@ -373,7 +377,7 @@ hr {
 
 .field label,
 .label {
-  font-size: 15px;
+  font-size: calc(15px * var(--fs));
   color: var(--muted);
   font-weight: 550;
 }
@@ -434,7 +438,7 @@ textarea.input {
 
 .stepper .value small {
   display: block;
-  font-size: 14px;
+  font-size: calc(14px * var(--fs));
   font-weight: 500;
   color: var(--muted);
   margin-top: 4px;
@@ -442,7 +446,7 @@ textarea.input {
 
 .stepper.compact button {
   height: 48px;
-  font-size: 24px;
+  font-size: calc(24px * var(--fs));
 }
 
 .stepper.compact {
@@ -450,7 +454,7 @@ textarea.input {
 }
 
 .stepper button:disabled { opacity: 0.4; }
-.stepper .input { text-align: center; font-size: 21px; font-weight: 700; min-width: 0; }
+.stepper .input { text-align: center; font-size: calc(21px * var(--fs)); font-weight: 700; min-width: 0; }
 .stepper .input::placeholder { font-weight: 500; }
 
 .switch-row {
@@ -493,7 +497,7 @@ textarea.input {
   padding: 2px 8px;
   border-radius: 999px;
   background: var(--surface-2);
-  font-size: 13px;
+  font-size: calc(13px * var(--fs));
   font-weight: 600;
   color: var(--muted);
 }
@@ -503,7 +507,7 @@ textarea.input {
   background: var(--surface-2);
   border-radius: 14px;
   padding: 12px 14px;
-  font-size: 15px;
+  font-size: calc(15px * var(--fs));
 }
 
 .note strong {
@@ -511,7 +515,7 @@ textarea.input {
 }
 
 .warn-text {
-  font-size: 15px;
+  font-size: calc(15px * var(--fs));
   line-height: 1.45;
 }
 
@@ -546,7 +550,7 @@ textarea.input {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  font-size: 12px;
+  font-size: calc(12px * var(--fs));
   font-weight: 600;
   color: var(--muted);
   cursor: pointer;
@@ -577,7 +581,7 @@ textarea.input {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  animation: up 0.2s ease;
+  animation: slide 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .sheet-head {
@@ -605,13 +609,19 @@ textarea.input {
 }
 
 .sheet-head h2 {
-  font-size: 22px;
+  font-size: calc(22px * var(--fs));
   font-weight: 720;
 }
 
 @keyframes fade {
   from {
     opacity: 0;
+  }
+}
+
+@keyframes slide {
+  from {
+    transform: translateY(100%);
   }
 }
 
@@ -633,6 +643,7 @@ textarea.input {
   justify-content: center;
 }
 
+.workout { --fs: var(--fs-workout, 1); }
 .workout-inner {
   width: 100%;
   max-width: 560px;
@@ -729,7 +740,7 @@ textarea.input {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 17px;
+  font-size: calc(17px * var(--fs));
 }
 
 .bottom-actions {
@@ -795,7 +806,7 @@ textarea.input {
 .bar-row .bar-label {
   display: flex;
   justify-content: space-between;
-  font-size: 15px;
+  font-size: calc(15px * var(--fs));
   margin-bottom: 6px;
 }
 
@@ -819,7 +830,7 @@ textarea.input {
 .legend {
   display: flex;
   gap: 16px;
-  font-size: 13px;
+  font-size: calc(13px * var(--fs));
   color: var(--muted);
 }
 
@@ -884,7 +895,7 @@ a {
 }
 
 .section-title {
-  font-size: 17px;
+  font-size: calc(17px * var(--fs));
   font-weight: 700;
   margin-top: 8px;
 }
@@ -905,7 +916,7 @@ a {
 .btn.chip {
   min-height: 44px;
   padding: 8px 14px;
-  font-size: 16px;
+  font-size: calc(16px * var(--fs));
 }
 
 .btn.disabled {
@@ -1060,7 +1071,7 @@ ul.mistakes li::marker { color: var(--muted); }
 .ladder-n {
   width: 26px; height: 26px; border-radius: 50%; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
-  background: var(--surface-2); font-weight: 650; font-size: 14px;
+  background: var(--surface-2); font-weight: 650; font-size: calc(14px * var(--fs));
 }
 .ladder.sel .ladder-n { background: var(--mm-main); color: #fff; }
 .list-item.ex-row { flex-direction: row; align-items: center; gap: 12px; text-align: left; }
@@ -1080,10 +1091,10 @@ ul.mistakes li::marker { color: var(--muted); }
 .ring.far { --ring: min(78vw, 42dvh, 360px); width: var(--ring); height: var(--ring); }
 .ring.far .ring-num { font-size: calc(var(--ring) * 0.5); font-weight: 780; letter-spacing: -0.04em; line-height: 0.9; }
 .ring.far .ring-num.long { font-size: calc(var(--ring) * 0.36); }
-.ring-sub { font-size: 17px; font-weight: 600; opacity: 0.8; }
+.ring-sub { font-size: calc(17px * var(--fs)); font-weight: 600; opacity: 0.8; }
 .workout.signal .ring-sub { opacity: 1; }
 .log-mid { margin: auto 0; display: flex; flex-direction: column; gap: 14px; }
-.hold-line { text-align: center; font-weight: 650; font-size: 20px; min-height: 28px; }
+.hold-line { text-align: center; font-weight: 650; font-size: calc(20px * var(--fs)); min-height: 28px; }
 .athlete.hold-anim { width: min(56%, 30dvh); margin: 0 auto; }
 .athlete.flip { transform: scaleX(-1); }
 .athlete.compact { width: 78%; margin: 0 auto; }
@@ -1096,7 +1107,11 @@ ul.mistakes li::marker { color: var(--muted); }
 .workout-inner > .athlete,
 .workout-inner > .anim-btn { flex-shrink: 1; min-height: 140px; }
 @media (max-height: 700px) {
-  .workout-inner { gap: 10px; }
+  .workout-inner { gap: 8px; }
+  .workout-inner > .athlete,
+  .workout-inner > .anim-btn { min-height: 104px; }
+  .workout .ex-title { font-size: 26px; }
+  .workout .note { padding-block: 8px; }
 }
 .done-head { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; margin-top: 12px; }
 .done-mark {
@@ -1106,18 +1121,18 @@ ul.mistakes li::marker { color: var(--muted); }
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .stats > div { background: var(--surface); border-radius: 14px; padding: 12px 4px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .stats b { font-size: 26px; font-weight: 720; line-height: 1.1; }
-.stats span { font-size: 13px; color: var(--muted); text-align: center; }
+.stats span { font-size: calc(13px * var(--fs)); color: var(--muted); text-align: center; }
 .sum-line { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
 .sum-line + .sum-line { border-top: 1px solid var(--line); padding-top: 10px; }
-.vs { font-size: 13px; font-weight: 650; color: var(--mm-main); text-align: right; max-width: 45%; }
+.vs { font-size: calc(13px * var(--fs)); font-weight: 650; color: var(--mm-main); text-align: right; max-width: 45%; }
 .card.next-card { background: var(--surface); border-radius: var(--radius); }
 
 /* ---------- Календарь месяца ---------- */
 .month { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; text-align: center; }
-.month-wd { font-size: 12px; color: var(--muted); padding-bottom: 2px; }
+.month-wd { font-size: calc(12px * var(--fs)); color: var(--muted); padding-bottom: 2px; }
 .month-day {
   position: relative; aspect-ratio: 1; display: flex; align-items: center; justify-content: center;
-  border-radius: 50%; font-size: 15px; max-width: 42px; margin: 0 auto; width: 100%;
+  border-radius: 50%; font-size: calc(15px * var(--fs)); max-width: 42px; margin: 0 auto; width: 100%;
 }
 .month-day.on { background: var(--mm-main); color: #fff; font-weight: 650; }
 .month-day.today { box-shadow: inset 0 0 0 2px var(--text); }
@@ -1136,3 +1151,106 @@ ul.mistakes li::marker { color: var(--muted); }
 .athlete.a3d.turn { touch-action: pan-y; cursor: grab; }
 .athlete.a3d.turn:active { cursor: grabbing; }
 .turn-hint { margin-top: -4px; text-align: center; }
+
+/* ---------- Камера ---------- */
+.cam {
+  --cam-h: max(300px, calc(100dvh - 330px));
+  position: relative;
+  width: 100%;
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.cam.live { background: #000; }
+.cam video,
+.cam canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.cam [hidden] { display: none; }
+.cam .mirror { transform: scaleX(-1); }
+.cam-off { padding: 20px 16px; display: flex; flex-direction: column; gap: 16px; min-height: 260px; justify-content: center; }
+.cam-off .title { font-size: calc(20px * var(--fs)); font-weight: 680; text-align: center; text-wrap: balance; }
+.cam-bar { height: 10px; border-radius: 5px; background: var(--surface-2); overflow: hidden; }
+.cam-bar i { display: block; height: 100%; background: var(--text); transform-origin: left; transition: transform 0.2s linear; }
+.cam-off .small { text-align: center; }
+/* Цифры читают с трёх метров: крупно, белым на тёмной плашке. */
+.cam-count {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  padding: 6px 16px 10px;
+  border-radius: 16px;
+  background: rgb(0 0 0 / 0.62);
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+}
+.cam-count b { font-size: clamp(84px, 30vw, 132px); font-weight: 800; line-height: 0.95; letter-spacing: -0.04em; }
+.cam-count span { font-size: calc(17px * var(--fs)); font-weight: 600; }
+.cam-flip {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  width: 48px;
+  height: 48px;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.62);
+  color: #fff;
+  display: grid;
+  place-items: center;
+}
+.cam-depth { position: absolute; right: 14px; bottom: 84px; top: 76px; width: 12px; border-radius: 6px; background: rgb(0 0 0 / 0.45); overflow: hidden; }
+.cam-depth i { position: absolute; inset: 0; background: #fff; transform-origin: top; }
+.cam-say {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgb(0 0 0 / 0.72);
+  color: #fff;
+  font-size: clamp(22px, 6.6vw, 30px);
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  text-wrap: balance;
+}
+.cam-say.hint { background: #fff; color: #1a1d1b; }
+.btn.nowrap { white-space: nowrap; gap: 8px; padding-inline: 10px; }
+/* Скан тела: шторка на весь экран */
+.sheet.full { height: calc(100dvh - var(--safe-top)); max-height: none; border-radius: 0; }
+.sheet .cam { --cam-h: max(280px, calc(100dvh - 210px)); }
+.cam-off .cues { margin: 0; }
+.cam-off .field { width: 100%; }
+.cam-count.scan { padding: 10px 14px 12px; gap: 8px; }
+.cam-count.scan span { font-size: calc(19px * var(--fs)); font-weight: 700; }
+.cam-dots { display: flex; gap: 5px; }
+.cam-dots i { width: 11px; height: 11px; border-radius: 50%; background: rgb(255 255 255 / 0.3); }
+.cam-dots i.on { background: #fff; }
+.btn.cam-btn { flex: none; width: 60px; padding: 0; }
+.h2-big { font-size: calc(24px * var(--fs)); }
+.h3-big { font-size: calc(19px * var(--fs)); }
+/* Экран длиннее телефона: главная кнопка всегда под пальцем, остальное прокручивается под ней. */
+.workout .bottom-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin-inline: calc(var(--gutter) * -1);
+  margin-bottom: calc((var(--safe-bottom) + 16px) * -1);
+  padding: 0 var(--gutter) calc(var(--safe-bottom) + 16px);
+  background: var(--bg);
+}
+.workout .bottom-actions::before {
+  content: '';
+  position: absolute;
+  inset: -14px 0 100%;
+  background: linear-gradient(transparent, var(--bg));
+  pointer-events: none;
+}
+.workout.signal .bottom-actions { background: transparent; }
+.workout.signal .bottom-actions::before { display: none; }
+.bottom-actions.stick { flex-direction: row; align-items: stretch; }
+.btn.two { flex-direction: column; gap: 0; padding: 8px 20px; }
+.btn.two span { font-size: calc(14px * var(--fs)); font-weight: 500; color: var(--muted); }

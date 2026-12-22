@@ -1,9 +1,10 @@
 // Экран «Прогресс»: неделя, тест силы до/после, замеры, история, обмен с Claude.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Table } from 'dexie';
 import { db, type Settings } from '../db/db';
 import { addDays, diffDays, formatDay, formatShort, type LocalNow } from '../logic/dates';
-import { exArea, exName, HOME_CODES, isGym, type HomeCode } from '../logic/exercises';
+import { exArea, exName, HOME_CODES, isGym, type HomeCode, type SchemeId } from '../logic/exercises';
+import { topMuscles, workLoad } from '../logic/muscles';
 import { checkPlanCode, type PlanCheck } from '../logic/planCode';
 import {
   deriveState,
@@ -27,13 +28,18 @@ import { MonthCard } from './MonthCard';
 import type { AppData } from './data';
 import { profileOf } from './data';
 import { copyText, Icon, NumberInput, Seg, Sheet, useLock, useToast } from './kit';
-import { TestFields, type TestValues } from './Onboarding';
+import { CameraSet } from './CameraSet';
+import { keepAwake, letSleep, unlockAudio, unlockVoice } from './device';
+import { MuscleMap } from './MuscleMap';
+import { TestFields, type CameraTest, type TestValues } from './Onboarding';
+import { SCAN_NOTE, ScanRows, ScanSheet } from './ScanSheet';
+import { poseSupported } from '../camera/engine';
 
 export const MEASURE_HINT = 'Меряй утром, в одном и том же месте. Внешне разница обычно видна через 2–3 месяца.';
 
 const isHold = (e: EntryLog) => holdTarget(e.ex, e.step ?? 1) != null;
 
-type SheetKind = null | 'plan' | { test: StrengthTest | null } | { measure: Measure | null } | { edit: WorkoutLog };
+type SheetKind = null | 'plan' | 'scan' | { test: StrengthTest | null } | { measure: Measure | null } | { edit: WorkoutLog };
 
 export function Progress({ data, settings, now, onSettings }: { data: AppData; settings: Settings; now: LocalNow; onSettings: () => void }) {
   const toast = useToast();
@@ -54,7 +60,11 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
 
   const measures = data.measures;
   const lastMeasure = measures[measures.length - 1];
+  const taped = measures.some((m) => m.chest != null || m.arm != null);
+  const scanned = measures.some((m) => m.scan);
   const measureDue = !lastMeasure || diffDays(lastMeasure.date, today) >= 28;
+
+  const week7 = data.workouts.filter((w) => w.date > addDays(today, -7) && w.date <= today).flatMap((w) => w.entries.filter((e) => e.sets.length));
 
   const history = [...data.workouts].sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
   const shown = showAll ? history : history.slice(0, 8);
@@ -103,6 +113,14 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
 
       <BackupNag data={data} settings={settings} today={today} />
 
+      {week7.length > 0 && (
+        <div className="card">
+          <h2>Мышцы за 7 дней</h2>
+          <MuscleMap load={workLoad(week7)} />
+          <p className="small">Больше всего: {topMuscles(week7).toLowerCase()}. Чем ярче, тем больше подходов.</p>
+        </div>
+      )}
+
       <MonthCard workouts={data.workouts} walks={data.walks} today={today} />
 
       <div className="card">
@@ -134,14 +152,15 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
       <div className="card">
         <h2>Замеры</h2>
         <p className="small">По желанию, раз в 4 недели. {MEASURE_HINT}</p>
-        {lastMeasure && (
+        {taped && (
           <div className="stack">
+            {scanned && <p className="label">Лентой</p>}
             {(['chest', 'arm'] as const).map((k) => {
               const p = measurePair(measures, k);
               if (!p) return null;
               return (
                 <div className="row between" key={k}>
-                  <span>{k === 'chest' ? 'Грудь' : 'Рука'}</span>
+                  <span>{k === 'chest' ? 'Грудь' : 'Рука в напряжении'}</span>
                   <span className="num">
                     {p.was != null ? `${cm(p.was)} → ` : ''}
                     {cm(p.now)} см
@@ -151,9 +170,21 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
             })}
           </div>
         )}
+        {scanned && (
+          <>
+            <p className="label">Камерой</p>
+            <ScanRows measures={measures} />
+            <p className="small">{SCAN_NOTE}</p>
+          </>
+        )}
         <button className={`btn block${measureDue ? '' : ' outline'}`} onClick={() => setSheet({ measure: null })}>
-          Записать замеры
+          Записать лентой
         </button>
+        {poseSupported() && (
+          <button className={`btn block nowrap${measureDue ? '' : ' outline'}`} onClick={() => setSheet('scan')}>
+            <Icon name="camera" size={22} /> Измерить камерой
+          </button>
+        )}
         <Fix rows={measures} onPick={(m) => setSheet({ measure: m })} />
       </div>
 
@@ -219,8 +250,9 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
         <TestSheet initial={sheet.test} today={today} hasBar={settings.hasBar} onClose={() => setSheet(null)} />
       )}
       {sheet && typeof sheet === 'object' && 'measure' in sheet && (
-        <MeasureSheet initial={sheet.measure} today={today} last={lastMeasure} onClose={() => setSheet(null)} />
+        <MeasureSheet initial={sheet.measure} today={today} all={measures} onClose={() => setSheet(null)} />
       )}
+      {sheet === 'scan' && <ScanSheet settings={settings} measures={measures} today={today} onClose={() => setSheet(null)} />}
       {sheet === 'plan' && (
         <PlanSheet
           today={today}
@@ -320,6 +352,12 @@ function TestBars({ first, last }: { first: StrengthTest; last: StrengthTest }) 
 }
 
 // ---------- Тест силы: новый или правка старого ----------
+const CAM_TEST: Record<CameraTest, { id: SchemeId; name: string }> = {
+  push: { id: 'pushFull', name: 'Отжимания' },
+  squat: { id: 'squat', name: 'Приседания' },
+  plank: { id: 'plank', name: 'Планка' },
+};
+
 function TestSheet({ initial, today, hasBar, onClose }: { initial: StrengthTest | null; today: string; hasBar: boolean; onClose: () => void }) {
   const toast = useToast();
   const lock = useLock();
@@ -331,6 +369,13 @@ function TestSheet({ initial, today, hasBar, onClose }: { initial: StrengthTest 
     pullups: initial?.pullups ?? null,
   });
   const bar = hasBar || initial?.pullups != null;
+  const [cam, setCam] = useState<CameraTest | null>(null);
+  useEffect(() => {
+    if (!cam) return;
+    return () => {
+      letSleep();
+    };
+  }, [cam]);
 
   async function save() {
     if (v.push == null || v.squat == null || v.plank == null) return;
@@ -342,9 +387,40 @@ function TestSheet({ initial, today, hasBar, onClose }: { initial: StrengthTest 
     onClose();
   }
 
+  if (cam)
+    return (
+      <Sheet full title="Тест с камерой" onClose={() => setCam(null)}>
+        <CameraSet
+          id={CAM_TEST[cam].id}
+          name={CAM_TEST[cam].name}
+          target={null}
+          perSide={false}
+          onCancel={() => setCam(null)}
+          onDone={({ n }) => {
+            setV((x) => ({ ...x, [cam]: n }));
+            setCam(null);
+          }}
+        />
+      </Sheet>
+    );
+
   return (
     <Sheet title={initial ? `Тест силы, ${formatShort(initial.date)}` : 'Тест силы'} onClose={onClose}>
-      <TestFields v={v} set={setV} hasBar={bar} />
+      <TestFields
+        v={v}
+        set={setV}
+        hasBar={bar}
+        onCamera={
+          !initial && poseSupported()
+            ? (t) => {
+                unlockAudio();
+                unlockVoice();
+                void keepAwake();
+                setCam(t);
+              }
+            : undefined
+        }
+      />
       <button className="btn primary block" disabled={v.push == null || v.squat == null || v.plank == null} onClick={() => void lock(save)}>
         Сохранить
       </button>
@@ -358,10 +434,11 @@ function TestSheet({ initial, today, hasBar, onClose }: { initial: StrengthTest 
 }
 
 // ---------- Замеры ----------
-function MeasureSheet({ initial, today, last, onClose }: { initial: Measure | null; today: string; last?: Measure; onClose: () => void }) {
+function MeasureSheet({ initial, today, all, onClose }: { initial: Measure | null; today: string; all: Measure[]; onClose: () => void }) {
   const toast = useToast();
   const lock = useLock();
   const remove = useRemove(db.measures, onClose);
+  const last = { chest: measurePair(all, 'chest')?.now, arm: measurePair(all, 'arm')?.now };
   const [chest, setChest] = useState<number | null>(initial?.chest ?? null);
   const [arm, setArm] = useState<number | null>(initial?.arm ?? null);
   const badChest = chest != null && (chest < 40 || chest > 200);
@@ -376,26 +453,42 @@ function MeasureSheet({ initial, today, last, onClose }: { initial: Measure | nu
     onClose();
   }
 
+  async function dropScan() {
+    if (!initial) return;
+    await db.measures.put({ ...initial, scan: null });
+    toast({ text: 'Удалил скан', action: { label: 'Вернуть', run: () => void db.measures.put(initial) } });
+    onClose();
+  }
+
   return (
     <Sheet title={initial ? `Замеры, ${formatShort(initial.date)}` : 'Замеры'} onClose={onClose}>
       <div className="stack">
         <p className="note">{MEASURE_HINT}</p>
         <div className="field">
           <label htmlFor="m-chest">Грудь, см</label>
-          <NumberInput id="m-chest" decimal max={999} value={chest} onChange={setChest} placeholder={!initial && last?.chest != null ? `в прошлый раз ${cm(last.chest)}` : 'по желанию'} />
+          <NumberInput id="m-chest" decimal max={999} value={chest} onChange={setChest} placeholder={!initial && last.chest != null ? `в прошлый раз ${cm(last.chest)}` : 'по желанию'} />
           {badChest && <span className="small" role="alert">Напиши от 40 до 200 см.</span>}
         </div>
         <div className="field">
           <label htmlFor="m-arm">Рука в напряжении, см</label>
-          <NumberInput id="m-arm" decimal max={999} value={arm} onChange={setArm} placeholder={!initial && last?.arm != null ? `в прошлый раз ${cm(last.arm)}` : 'по желанию'} />
+          <NumberInput id="m-arm" decimal max={999} value={arm} onChange={setArm} placeholder={!initial && last.arm != null ? `в прошлый раз ${cm(last.arm)}` : 'по желанию'} />
           {badArm && <span className="small" role="alert">Напиши от 10 до 80 см.</span>}
         </div>
         <button className="btn primary block" disabled={!ok} onClick={() => void lock(save)}>
           Сохранить
         </button>
+        {initial?.scan && (
+          <div className="card">
+            <p className="label">Скан камерой в этот день</p>
+            <ScanRows measures={[initial]} />
+            {initial.chest != null || initial.arm != null ? (
+              <button className="btn quiet" onClick={() => void lock(dropScan)}>Удалить только скан</button>
+            ) : null}
+          </div>
+        )}
         {initial && (
           <button className="btn quiet" onClick={() => void lock(() => remove(initial))}>
-            Удалить замер
+            {initial.scan && (initial.chest != null || initial.arm != null) ? 'Удалить всё за этот день' : 'Удалить замер'}
           </button>
         )}
       </div>

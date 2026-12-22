@@ -7,12 +7,16 @@ import type { YMD } from '../logic/dates';
 import { exArea, exName, exScheme, GYM, isGym, isHome, stepDef, type ExId } from '../logic/exercises';
 import { activeMinutes, touch } from '../logic/session';
 import { REPS_MAX, REPS_MIN, REST_SEC, type DayPlan, type Feel, type WorkoutLog } from '../logic/program';
-import { plural, REPS, SECS_ACC, SETS, sayTarget, summarize } from '../logic/summary';
+import { lastTime, plural, REPS, SECS, SECS_ACC, SETS, sayTarget, summarize } from '../logic/summary';
+import { topMuscles, workLoad } from '../logic/muscles';
+import { cameraKnows } from '../logic/pose/counter';
 import { COOL_MOVES, movesMinutes, WARM_MOVES } from '../logic/technique';
 import { elapsedSec, extend, formatClock, remainingMs } from '../logic/timer';
 import { Athlete } from './Athlete';
+import { CameraSet } from './CameraSet';
 import { beep, keepAwake, letSleep, setVoice, speak, unlockAudio, unlockVoice, useNow, wakeSound } from './device';
 import { ExerciseSheet } from './ExerciseSheet';
+import { MuscleMap } from './MuscleMap';
 import { Icon, Sheet, Stepper, useLock, WeightInput } from './kit';
 
 export const PAIN_TEXT = 'Острая боль, головокружение или боль в груди: остановись и скажи взрослому или врачу.';
@@ -114,6 +118,9 @@ export function Workout({ session }: { session: ActiveSession }) {
   const [confirmExit, setConfirmExit] = useState(false);
   const [painFor, setPainFor] = useState<ExId | null>(null);
   const [info, setInfo] = useState<{ ex: ExId; step: number } | null>(null);
+  /** Подход с камерой; число — сколько она насчитала, чтобы показать на экране записи */
+  const [camera, setCamera] = useState(false);
+  const [counted, setCounted] = useState<number | null>(null);
   const now = useNow(250);
   const beeped = useRef<number | null>(null);
   const spoken = useRef(new Set<string>());
@@ -130,13 +137,18 @@ export function Workout({ session }: { session: ActiveSession }) {
 
   const save = (changed: ActiveSession) => {
     const next = touch(changed, Date.now());
-    if (screenOf(next) !== screenOf(s)) guard.current = Date.now() + TAP_GUARD_MS;
+    if (screenOf(next) !== screenOf(s)) {
+      guard.current = Date.now() + TAP_GUARD_MS;
+      setCamera(false);
+      if (next.phase !== 'log') setCounted(null);
+    }
     setS(next);
     void setActive(next);
   };
 
   const items = s.plan.items;
   const item = s.idx >= 0 && s.idx < items.length ? items[s.idx] : null;
+  const was = item && lastTime(item.ex, item.step, s.startedAt, history ?? []);
   const moves = s.phase === 'cool' ? COOL_MOVES : WARM_MOVES;
   const move = s.phase === 'warmup' || s.phase === 'cool' ? moves[Math.min(s.moveIdx ?? 0, moves.length - 1)] : null;
 
@@ -406,7 +418,7 @@ export function Workout({ session }: { session: ActiveSession }) {
     const name = exName(item.ex, item.step);
     body = (
       <>
-        <h1 className="ex-title center" style={{ fontSize: 24 }}>{name}</h1>
+        <h1 className="ex-title center h2-big">{name}</h1>
         <Athlete id={exScheme(item.ex, item.step)} className="hold-anim" label={name} flip={side === 2} />
         <div className="center-row">
           <Ring frac={countdown ? 1 - countdown / ((turning ? TURN_MS : COUNTDOWN_MS) / 1000) : held / item.target}>
@@ -424,6 +436,21 @@ export function Workout({ session }: { session: ActiveSession }) {
         </div>
       </>
     );
+  } else if (s.phase === 'set' && item && camera) {
+    body = (
+      <CameraSet
+        key={`${s.idx}-${s.setNo}`}
+        id={exScheme(item.ex, item.step)}
+        name={exName(item.ex, item.step)}
+        target={item.target}
+        perSide={perSide}
+        onCancel={() => setCamera(false)}
+        onDone={({ n }) => {
+          setCounted(n);
+          save({ ...s, phase: 'log', draftReps: n, holdStart: undefined });
+        }}
+      />
+    );
   } else if (s.phase === 'log' && item) {
     const reps = s.draftReps ?? item.target;
     body = (
@@ -432,13 +459,19 @@ export function Workout({ session }: { session: ActiveSession }) {
         <p className="sub">
           {exName(item.ex, item.step)} · подход {s.setNo + 1} из {item.sets}
         </p>
+        {counted != null && (
+          <p className="note">
+            Камера насчитала {counted}{item.hold ? ' с' : perSide ? ' на каждую сторону' : ''}. Если ошиблась, поправь.
+          </p>
+        )}
+        {was && <p className="sub">В прошлый раз: {was}</p>}
         <div className="log-mid">
           <Stepper
             value={reps}
             onChange={(v) => save({ ...s, draftReps: v })}
             step={item.hold ? 5 : 1}
             max={item.hold ? 600 : 100}
-            unit={item.hold ? 'секунд' : 'повторов'}
+            unit={plural(reps, item.hold ? SECS : REPS)}
             label="Повторы"
           />
           {isGym(item.ex) && (
@@ -451,7 +484,7 @@ export function Workout({ session }: { session: ActiveSession }) {
         <div className="bottom-actions">
           <p className="label">Как было?</p>
           {FEELS.map((f) => (
-            <button key={f.v} className="btn block" style={{ minHeight: 60, fontSize: 19 }} onClick={() => logSet(f.v)}>
+            <button key={f.v} className="btn block h3-big" style={{ minHeight: 60 }} onClick={() => logSet(f.v)}>
               {f.label}
             </button>
           ))}
@@ -484,9 +517,16 @@ export function Workout({ session }: { session: ActiveSession }) {
           </div>
           <div>
             <b className="num">{sum.reps || sum.holdSec}</b>
-            <span>{sum.reps ? plural(sum.reps, REPS) : 'секунд'}</span>
+            <span>{sum.reps ? plural(sum.reps, REPS) : plural(sum.holdSec, SECS)}</span>
           </div>
         </div>
+        {sum.lines.length > 0 && (
+          <div className="card tight">
+            <h2 className="section-title" style={{ margin: 0 }}>Поработали</h2>
+            <MuscleMap load={workLoad(s.entries)} />
+            <p className="small center">{topMuscles(s.entries, 4)}</p>
+          </div>
+        )}
         <div className="card tight">
           {sum.lines.map((l) => (
             <div key={l.ex} className="sum-line">
@@ -498,16 +538,17 @@ export function Workout({ session }: { session: ActiveSession }) {
             </div>
           ))}
         </div>
-        <div className="bottom-actions">
-          <button className="btn primary big block" onClick={() => void lock(close)}>Готово</button>
+        <div className="bottom-actions stick">
           {!s.coolDone && (
             <button
-              className="btn block"
+              className="btn two"
               onClick={() => save({ ...s, phase: 'cool', moveIdx: 0, warmEnd: Date.now() + (COOL_MOVES[0].sec ?? 30) * 1000 })}
             >
-              Заминка {movesMinutes(COOL_MOVES)} {plural(movesMinutes(COOL_MOVES), ['минута', 'минуты', 'минут'])}
+              Заминка
+              <span>{movesMinutes(COOL_MOVES)} мин</span>
             </button>
           )}
+          <button className="btn primary big grow" onClick={() => void lock(close)}>Готово</button>
         </div>
       </>
     );
@@ -545,16 +586,17 @@ export function Workout({ session }: { session: ActiveSession }) {
         {isGym(item.ex) && (
           <p className="note">
             {item.kg != null
-              ? `Вес: ${String(item.kg).replace('.', ',')} кг.${item.kgMax ? ` Нет такого — возьми ближайший, но не больше ${String(item.kgMax).replace('.', ',')} кг.` : ''}`
-              : `Подбери вес: чтобы сделать ${REPS_MIN + 2}–${REPS_MAX} повторов и осталось 2–3 в запасе.`}
+              ? `Вес: ${String(item.kg).replace('.', ',')} кг${item.kgMax ? ` или ближайший, до ${String(item.kgMax).replace('.', ',')} кг` : ''}.`
+              : `Возьми вес на ${REPS_MIN + 2}–${REPS_MAX} повторов.`}
           </p>
         )}
         <div className="row" style={{ alignItems: 'baseline', gap: 12 }}>
           <span className="big-num num">{item.target}</span>
           <span className="sub">
-            {item.hold ? 'секунд' : 'повторов'}
-            {isHome(item.ex) && stepDef(item.ex, item.step).perSide ? ' на каждую сторону' : ''}
+            {plural(item.target, item.hold ? SECS : REPS)}
+            {perSide ? ' на каждую сторону' : ''}
             {!item.hold && <><br />можно {REPS_MIN}–{REPS_MAX}, в запасе 2–3</>}
+            {was && <><br />в прошлый раз {was}</>}
           </span>
         </div>
         <div className="bottom-actions">
@@ -573,7 +615,14 @@ export function Workout({ session }: { session: ActiveSession }) {
               Сделал
             </button>
           )}
-          <button className="btn quiet" onClick={() => setPainFor(item.ex)}>Болит</button>
+          <div className="row">
+            {isHome(item.ex) && cameraKnows(exScheme(item.ex, item.step)) && (
+              <button className="btn grow nowrap" onClick={() => setCamera(true)}>
+                <Icon name="camera" size={22} /> {item.hold ? 'Засечь камерой' : 'Считать камерой'}
+              </button>
+            )}
+            <button className="btn quiet grow" style={{ flexBasis: 0 }} onClick={() => setPainFor(item.ex)}>Болит</button>
+          </div>
         </div>
       </>
     );

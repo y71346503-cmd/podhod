@@ -1,6 +1,6 @@
 // Какие мышцы работают: атлет спереди и сзади. Без 3D — плоский силуэт.
 import { useState, type ReactNode } from 'react';
-import type { AnimId } from '../logic/poses';
+import type { Load } from '../logic/muscles';
 import type { MuscleId } from '../logic/technique';
 import { Athlete3D, has3D } from './Athlete';
 
@@ -63,14 +63,15 @@ function Body({ parts, main, also, x }: { parts: Part[]; main: Set<MuscleId>; al
   );
 }
 
-export function MuscleMap({ id, main, also }: { id: AnimId; main: MuscleId[]; also: MuscleId[] }) {
+/** Схема мышц спереди и сзади. Чем больше работы, тем ярче. */
+export function MuscleMap({ load }: { load: Load }) {
   const [flat, setFlat] = useState(() => !has3D());
-  if (flat) return <FlatMap main={main} also={also} />;
+  if (flat) return <FlatMap load={load} />;
   return (
     <div className="muscle-views">
       {([['спереди', 0], ['сзади', Math.PI]] as const).map(([side, yaw]) => (
         <figure key={side}>
-          <Athlete3D id="stand" hot={id} yaw={yaw} still label={`Какие мышцы работают, вид ${side}`} onFail={() => setFlat(true)} />
+          <Athlete3D id="stand" hot={load} yaw={yaw} still label={`Какие мышцы работают, вид ${side}`} onFail={() => setFlat(true)} />
           <figcaption className="small">{side}</figcaption>
         </figure>
       ))}
@@ -78,9 +79,10 @@ export function MuscleMap({ id, main, also }: { id: AnimId; main: MuscleId[]; al
   );
 }
 
-function FlatMap({ main, also }: { main: MuscleId[]; also: MuscleId[] }) {
-  const m = new Set(main);
-  const a = new Set(also);
+function FlatMap({ load }: { load: Load }) {
+  const at = (ok: (v: number) => boolean) => new Set((Object.keys(load) as MuscleId[]).filter((m) => ok(load[m] ?? 0)));
+  const m = at((v) => v > 0.75);
+  const a = at((v) => v > 0 && v <= 0.75);
   return (
     <svg className="muscle-map" style={{ margin: "0 auto" }} viewBox="0 0 128 134" role="img" aria-label="Какие мышцы работают">
       <Body parts={FRONT} main={m} also={a} x={2} />

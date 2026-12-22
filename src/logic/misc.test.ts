@@ -197,6 +197,37 @@ describe('отчёт для Claude', () => {
   });
 });
 
+describe('скан камерой в отчёте и копии', () => {
+  const scan = { shoulders: 54.5, chest: 99.5, arm: 30.5, thigh: 47, calf: 36 };
+  const settings = {
+    key: 'me', weightKg: 60, adult: false, startDate: '2026-12-21', days: [1, 3, 5], pauses: [], hasBar: false, gym: null,
+    initialSteps: { push: 2, pull: 1, legs: 2, shoulders: 1, core: 2 },
+  };
+  const check = (measures: unknown[]) => checkBackup(JSON.stringify(makeBackup({ settings: [settings], measures })));
+
+  it('отчёт называет погрешность и не путает скан с лентой', () => {
+    const text = buildReport({
+      today: '2026-12-31', adult: false, weightKg: 60, days: [1], week: 2, gym: null, hasBar: false,
+      state: initialState({ push: 2, pull: 1, legs: 2, shoulders: 1, core: 2 }),
+      workouts: [], pains: [], walks: [], foods: [], tests: [],
+      measures: [{ date: '2026-12-28', chest: 95, arm: null }, { date: '2026-12-30', chest: null, arm: null, scan }],
+    });
+    expect(text).toContain('погрешность 2–3 см');
+    expect(text).toContain('плечи, ширина 54.5');
+    expect(text).not.toContain('NaN');
+    expect(text).not.toContain('undefined');
+    expect(text).not.toContain('null');
+  });
+
+  it('скан переживает копию, а битый не принимается', () => {
+    expect(check([{ id: 1, date: '2026-12-30', chest: null, arm: null, scan }]).ok).toBe(true);
+    expect(check([{ id: 1, date: '2026-12-30', chest: 95, arm: 30 }]).ok).toBe(true);
+    expect(check([{ id: 1, date: '2026-12-30', chest: 95, arm: 30, scan: null }]).ok).toBe(true);
+    expect(check([{ id: 1, date: '2026-12-30', chest: null, arm: null, scan: { chest: 99 } }]).ok).toBe(false);
+    expect(check([{ id: 1, date: '2026-12-30', chest: null, arm: null, scan: 'x' }]).ok).toBe(false);
+  });
+});
+
 describe('копия данных', () => {
   it('сохраняется и проверяется', () => {
     const b = makeBackup({

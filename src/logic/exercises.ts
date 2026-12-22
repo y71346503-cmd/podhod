@@ -301,6 +301,8 @@ export function exName(id: ExId, step?: number): string {
 
 /** Группа «Грудь/Спина/…» */
 export function exArea(id: ExId): string {
+  // Для расчётов сгибание рук считается вместе со спиной, но работают в нём руки.
+  if (id === 'g_curl') return 'Руки';
   return HOME[isGym(id) ? GYM[id].code : id].area;
 }
 

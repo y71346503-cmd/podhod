@@ -317,7 +317,8 @@ export function stepsOn(
   plans: PlanEvent[],
   date: YMD,
 ): Record<HomeCode, number> {
-  const st0 = deriveState(profile, workouts, plans);
+  // Запись за вчера не должна видеть то, чего вчера ещё не было.
+  const st0 = deriveState(profile, workouts.filter((w) => w.date <= date), plans.filter((p) => p.date <= date));
   const st = breakLevel(lastWorkoutDate(workouts, date), date) === 2 ? afterLongBreak(st0) : st0;
   const week = programWeek(profile.startDate, date, profile.pauses);
   const step = (c: HomeCode) => transition(st[c] ?? newGymState(week), c, { week, hasBar: profile.hasBar }).s.step;
@@ -547,6 +548,16 @@ export function dayStatus(inp: {
     reason: 'not-scheduled',
     canMakeUp: !workouts.length || (missed && wp.done < wp.planned),
   };
+}
+
+/** Ближайший день тренировки после сегодняшнего. */
+export function nextWorkout(days: number[], workouts: WorkoutLog[], today: YMD): YMD | null {
+  const full = workouts.some((w) => w.date === today && w.version === 'full');
+  for (let i = full ? 2 : 1; i <= 9; i++) {
+    const d = addDays(today, i);
+    if (days.includes(isoWeekday(d))) return d;
+  }
+  return null;
 }
 
 const nextDay = (d: number) => (d === 7 ? 1 : d + 1);

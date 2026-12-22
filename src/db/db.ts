@@ -22,6 +22,8 @@ export interface Settings {
   lastBackupAt?: YMD | null;
   backupNagAfter?: YMD | null;
   sorenessShown?: boolean;
+  /** Рост нужен только камере, чтобы перевести картинку в сантиметры */
+  heightCm?: number | null;
   /** Голос тренера; по умолчанию включён */
   voice?: boolean;
 }

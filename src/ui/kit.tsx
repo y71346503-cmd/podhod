@@ -17,6 +17,8 @@ const paths = {
   mute: 'M4 9.5h3.5L12 5.5v13l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5',
   info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 11v5.5M12 7.6v.4',
   next: 'M9 6l6 6-6 6',
+  camera: 'M4 8h3.2L9 5.5h6L16.8 8H20v11H4zM12 16.6a3.4 3.4 0 1 0 0-6.8 3.4 3.4 0 0 0 0 6.8Z',
+  flip: 'M4 11a8 8 0 0 1 13.7-4.6L20 8.5M20 4v4.5h-4.5M20 13a8 8 0 0 1-13.7 4.6L4 15.5M4 20v-4.5h4.5',
 } as const;
 
 export function Icon({ name, size = 24 }: { name: keyof typeof paths; size?: number }) {
@@ -53,7 +55,7 @@ function holdPage(by: 1 | -1) {
   document.body.style.overflow = sheets > 0 ? 'hidden' : '';
 }
 
-export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Sheet({ title, onClose, children, full }: { title: string; onClose: () => void; children: ReactNode; /** На весь экран: случайное касание мимо не закроет */ full?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const from = document.activeElement as HTMLElement | null;
@@ -68,9 +70,9 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
   const toast = useToast();
   useEffect(() => toast(null), [toast]);
   return createPortal(
-    <div className="sheet-backdrop" onClick={onClose} role="presentation">
+    <div className="sheet-backdrop" onClick={full ? undefined : onClose} role="presentation">
       <div
-        className="sheet"
+        className={full ? 'sheet full' : 'sheet'}
         ref={box}
         tabIndex={-1}
         role="dialog"

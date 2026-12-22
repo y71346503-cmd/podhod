@@ -16,6 +16,7 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three';
+import { exLoad, type Load } from '../logic/muscles';
 import { ANIMS, SAMPLES, type AnimId } from '../logic/poses';
 import { bodyAt, cfgOf, type Body3, type P3 } from './body';
 import { Figure, makeBodyMat, setHot } from './figure';
@@ -131,7 +132,9 @@ interface View {
   ctx: CanvasRenderingContext2D;
   id: AnimId;
   /** Чьи мышцы красные: обычно самого движения */
-  hot: AnimId;
+  hot: Load;
+  /** Схема мышц: одна поза, спокойные цвета, без длинной тени */
+  map: boolean;
   animate: boolean;
   back: boolean;
   thumb: boolean;
@@ -356,12 +359,12 @@ function draw(v: View, now: number) {
   applyTheme();
   const b = bodyAt(v.id, phase);
   rig.pose(b, v.id);
-  setHot(v.hot, v.id === 'stand');
+  setHot(v.hot, v.map);
   for (const f of info.built.dyn) f(b);
   show(v.id, info);
   lightFrom(info, v.yaw);
   // На схеме мышц длинная тень только мешает.
-  floor.visible = v.hot === v.id;
+  floor.visible = !v.map;
   aim(v.thumb ? { ...info, pts: thumbPts(v.id, b, info.built) } : info, v.yaw, v.w / v.h);
   if (v.w > rw || v.h > rh) {
     rw = Math.max(rw, v.w);
@@ -432,13 +435,13 @@ function kick() {
 
 if (import.meta.env.DEV) {
   // Осмотр при разработке: один кадр в любой фазе, с любой стороны, с приближением к точке.
-  (window as unknown as Record<string, unknown>).__shot = (id: AnimId, phase: number, yaw: number | null, w: number, h: number, o: { el?: number; at?: P3; zoom?: number } = {}) => {
+  (window as unknown as Record<string, unknown>).__shot = (id: AnimId, phase: number, yaw: number | null, w: number, h: number, o: { el?: number; at?: P3; zoom?: number; cam?: { pos: P3; at: P3; fov: number } } = {}) => {
     if (!ready) return null;
     const info = infoOf(id);
     applyTheme();
     const b = bodyAt(id, phase);
     rig.pose(b, id);
-    setHot(id);
+    setHot(exLoad(id));
     for (const f of info.built.dyn) f(b);
     show(id, info);
     lightFrom(info, yaw ?? info.yaw);
@@ -453,6 +456,15 @@ if (import.meta.env.DEV) {
       camera.near = 1;
       camera.updateProjectionMatrix();
     }
+    if (o.cam) {
+      camera.fov = o.cam.fov;
+      camera.aspect = w / h;
+      camera.position.copy(V3(o.cam.pos));
+      camera.lookAt(V3(o.cam.at));
+      camera.near = 5;
+      camera.far = 1000;
+      camera.updateProjectionMatrix();
+    }
     if (w > rw || h > rh) renderer.setSize((rw = Math.max(rw, w)), (rh = Math.max(rh, h)), false);
     renderer.setViewport(0, 0, w, h);
     renderer.setScissor(0, 0, w, h);
@@ -462,14 +474,15 @@ if (import.meta.env.DEV) {
     c.width = w;
     c.height = h;
     c.getContext('2d')!.drawImage(renderer.domElement, 0, rh - h, w, h, 0, 0, w, h);
+    camera.fov = FOV;
     return c;
   };
 }
 
 export interface MountOpts {
   id: AnimId;
-  /** Показать мышцы другого упражнения и с нужной стороны (вид спереди и сзади) */
-  hot?: AnimId;
+  /** Схема: показать эти мышцы с нужной стороны (вид спереди и сзади) */
+  hot?: Load;
   yaw?: number;
   /** Движение в обратную сторону */
   back?: boolean;
@@ -488,7 +501,7 @@ export function mount(canvas: HTMLCanvasElement, o: MountOpts): { dispose(): voi
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   const info = infoOf(o.id);
-  const v: View = { canvas, ctx, id: o.id, hot: o.hot ?? o.id, animate: o.animate, back: !!o.back, thumb: !!o.thumb, yaw: o.yaw ?? info.yaw, t0: performance.now(), visible: true, w: 0, h: 0, dirty: true, resize: () => size(), onFail: o.onFail };
+  const v: View = { canvas, ctx, id: o.id, hot: o.hot ?? exLoad(o.id), map: !!o.hot, animate: o.animate, back: !!o.back, thumb: !!o.thumb, yaw: o.yaw ?? info.yaw, t0: performance.now(), visible: true, w: 0, h: 0, dirty: true, resize: () => size(), onFail: o.onFail };
   views.add(v);
 
   const size = () => {

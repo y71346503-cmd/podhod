@@ -2,6 +2,7 @@
 // Запуск: npm run icons
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { deflateSync } from 'node:zlib';
+import { SCREENS, splashName, THEMES } from './splash.mjs';
 
 const BG = [0x1a, 0x1d, 0x1b];
 const FG = [0xec, 0x6a, 0x34];
@@ -70,6 +71,32 @@ function png(w, h, raw) {
   ]);
 }
 
+/** Заставка: фон темы и знак приложения посередине. */
+function splash(w, h, bg) {
+  const side = Math.round(w * 0.34);
+  const x0 = Math.round((w - side) / 2);
+  const y0 = Math.round((h - side) / 2);
+  const empty = Buffer.alloc(1 + w * 3);
+  for (let x = 0; x < w; x++) empty.set(bg, 1 + x * 3);
+  const rows = [];
+  const ss = 4;
+  for (let y = 0; y < h; y++) {
+    if (y < y0 || y >= y0 + side) {
+      rows.push(empty);
+      continue;
+    }
+    const row = Buffer.from(empty);
+    for (let x = 0; x < side; x++) {
+      let hit = 0;
+      for (let sy = 0; sy < ss; sy++) for (let sx = 0; sx < ss; sx++) if (inside((x + (sx + 0.5) / ss) / side, (y - y0 + (sy + 0.5) / ss) / side, 1.5)) hit++;
+      const a = hit / (ss * ss);
+      if (a) for (let k = 0; k < 3; k++) row[1 + (x0 + x) * 3 + k] = Math.round(bg[k] * (1 - a) + FG[k] * a);
+    }
+    rows.push(row);
+  }
+  return png(w, h, Buffer.concat(rows));
+}
+
 const hex = (c) => '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
 const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" fill="${hex(BG)}"/><path fill="${hex(FG)}" d="${STEPS.map(([x0, y0, x1, y1]) => `M${x0 * 100} ${y0 * 100}H${x1 * 100}V${y1 * 100}H${x0 * 100}Z`).join('')}"/></svg>\n`;
 
@@ -79,4 +106,6 @@ writeFileSync('public/pwa-192.png', render(192, 1));
 writeFileSync('public/pwa-512.png', render(512, 1));
 writeFileSync('public/maskable-512.png', render(512, 0.75));
 writeFileSync('public/favicon.svg', svg);
-console.log('Иконки готовы: public/');
+mkdirSync('public/splash', { recursive: true });
+for (const [w, h, k] of SCREENS) for (const [theme, bg] of Object.entries(THEMES)) writeFileSync('public/' + splashName(w, h, k, theme), splash(w * k, h * k, bg));
+console.log('Иконки и заставки готовы: public/');
