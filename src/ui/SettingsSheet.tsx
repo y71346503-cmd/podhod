@@ -2,14 +2,16 @@
 import { useState } from 'react';
 import { db, updateSettings, type Settings } from '../db/db';
 import type { LocalNow } from '../logic/dates';
+import type { AppData } from './data';
 import { Seg, Sheet, NumberInput } from './kit';
 import { DayPicker } from './Onboarding';
 import { hasRussianVoice, setVoice, speak } from './device';
 import { CalendarBlock, BackupBlock } from './Backup';
 
-export function SettingsSheet({ settings, now, onClose }: { settings: Settings; now: LocalNow; onClose: () => void }) {
+export function SettingsSheet({ data, settings, now, onClose }: { data: AppData; settings: Settings; now: LocalNow; onClose: () => void }) {
   const [weight, setWeight] = useState<number | null>(settings.weightKg);
   const [confirmReset, setConfirmReset] = useState(false);
+  const weightOk = weight != null && weight >= 25 && weight <= 250;
 
   return (
     <Sheet title="Настройки" onClose={onClose}>
@@ -19,12 +21,14 @@ export function SettingsSheet({ settings, now, onClose }: { settings: Settings; 
           <NumberInput
             id="s-w"
             decimal
+            max={999}
             value={weight}
             onChange={(v) => {
               setWeight(v);
               if (v != null && v >= 25 && v <= 250) void updateSettings({ weightKg: v });
             }}
           />
+          {!weightOk && <span className="small" role="alert">Напиши от 25 до 250 кг. Пока действует прежний: {String(settings.weightKg).replace('.', ',')} кг.</span>}
         </div>
         <div className="field">
           <span className="label">Мне уже 18</span>
@@ -73,7 +77,7 @@ export function SettingsSheet({ settings, now, onClose }: { settings: Settings; 
         <CalendarBlock settings={settings} now={now} />
       </div>
       <div className="card">
-        <BackupBlock settings={settings} now={now} />
+        <BackupBlock data={data} settings={settings} now={now} />
       </div>
 
       <div className="card">

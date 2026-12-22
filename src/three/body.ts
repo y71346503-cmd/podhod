@@ -77,6 +77,7 @@ const CFG: Partial<Record<AnimId, Partial<Cfg>>> = {
   sChest: { handZ: 1.6 },
   cableRow: { handZ: 3.5 },
   lateral: { elbowBack: 3.5 },
+  stand: { elbowBack: 3 },
   wSideBend: { pelvis: 90 },
   plank: { handZ: 8.5 },
   sChild: { handZ: 9 },

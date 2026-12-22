@@ -199,7 +199,13 @@ describe('отчёт для Claude', () => {
 
 describe('копия данных', () => {
   it('сохраняется и проверяется', () => {
-    const b = makeBackup({ settings: [{ key: 'me', weightKg: 60 }], workouts: [] });
+    const b = makeBackup({
+      settings: [{
+        key: 'me', weightKg: 60, adult: false, days: [1, 3], hasBar: false, gym: null, startDate: '2026-12-21', pauses: [],
+        initialSteps: { push: 1, pull: 1, legs: 1, shoulders: 1, core: 1 },
+      }],
+      workouts: [],
+    });
     const r = checkBackup(JSON.stringify(b));
     expect(r.ok).toBe(true);
   });

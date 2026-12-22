@@ -442,9 +442,12 @@ interface AthleteProps {
   still?: boolean;
   label?: string;
   className?: string;
+  /** Чьи мышцы подсветить и с какой стороны смотреть, если не так, как в самом движении */
+  hot?: AnimId;
+  yaw?: number;
 }
 
-const has3D = () => typeof window !== 'undefined' && 'WebGLRenderingContext' in window && typeof ResizeObserver !== 'undefined';
+export const has3D = () => typeof window !== 'undefined' && 'WebGLRenderingContext' in window && typeof ResizeObserver !== 'undefined';
 
 /**
  * Объёмный атлет: движется по кругу, поворачивается пальцем. При «уменьшить движение» — пиковая поза.
@@ -456,7 +459,7 @@ export function Athlete(props: AthleteProps) {
   return <Athlete3D {...props} onFail={() => setFlat(true)} />;
 }
 
-function Athlete3D({ id, still = false, label, className = '', onFail }: AthleteProps & { onFail: () => void }) {
+export function Athlete3D({ id, still = false, label, className = '', hot, yaw, onFail }: AthleteProps & { onFail: () => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const fail = useRef(onFail);
   fail.current = onFail;
@@ -467,7 +470,7 @@ function Athlete3D({ id, still = false, label, className = '', onFail }: Athlete
       .then(async (m) => {
         const ok = await m.open();
         if (dead || !ref.current) return;
-        if (ok) handle = m.mount(ref.current, { id, animate: !still && !reduceMotion(), interactive: !still, onFail: () => fail.current() });
+        if (ok) handle = m.mount(ref.current, { id, hot, yaw, animate: !still && !reduceMotion(), interactive: !still, thumb: still && !hot, onFail: () => fail.current() });
         if (!handle) fail.current();
       })
       .catch(() => {
@@ -477,13 +480,13 @@ function Athlete3D({ id, still = false, label, className = '', onFail }: Athlete
       dead = true;
       handle?.dispose();
     };
-  }, [id, still]);
+  }, [id, still, hot, yaw]);
   return (
     <canvas
       ref={ref}
       className={`athlete a3d${still ? '' : ' turn'} ${className}`}
       role="img"
-      aria-label={label ? `Как делать: ${label}` : 'Как делать упражнение'}
+      aria-label={hot ? label : label ? `Как делать: ${label}` : 'Как делать упражнение'}
     />
   );
 }

@@ -16,8 +16,7 @@ export type PlanCheck =
   | { ok: false; error: string };
 
 /** Достаёт первый JSON-объект с "changes" из любого текста (можно вставить весь ответ). */
-export function extractJson(text: string): string | null {
-  const s = text.replace(/[“”«»]/g, '"');
+export function extractJson(s: string): string | null {
   let from = s.indexOf('{');
   while (from !== -1) {
     let depth = 0;
@@ -45,6 +44,24 @@ export function extractJson(text: string): string | null {
   return null;
 }
 
+/** Читает код как есть; если не вышло — чинит кавычки и переносы, которые портит телефон. */
+function readCode(text: string): { found: boolean; data?: unknown } {
+  let found = false;
+  for (const fix of [(s: string) => s, (s: string) => s.replace(/[“”„‟]/g, '"')]) {
+    const raw = extractJson(fix(text));
+    if (!raw) continue;
+    found = true;
+    for (const chunk of [raw, raw.replace(/[\u0000-\u001f\u00a0\u2028\u2029]+/g, ' ')]) {
+      try {
+        return { found, data: JSON.parse(chunk) };
+      } catch {
+        /* пробуем следующий способ */
+      }
+    }
+  }
+  return { found };
+}
+
 const isInt = (x: unknown): x is number => typeof x === 'number' && Number.isInteger(x);
 
 export function checkPlanCode(
@@ -52,14 +69,10 @@ export function checkPlanCode(
   current: Record<HomeCode, { step: number; sets: number }>,
   hasBar: boolean,
 ): PlanCheck {
-  const raw = extractJson(text);
-  if (!raw) return { ok: false, error: 'Не нашёл код. Вставь ответ Claude целиком или только часть в фигурных скобках { }.' };
-  let data: unknown;
-  try {
-    data = JSON.parse(raw);
-  } catch {
+  const { found, data } = readCode(text);
+  if (!found) return { ok: false, error: 'Не нашёл код. Вставь ответ Claude целиком или только часть в фигурных скобках { }.' };
+  if (!data || typeof data !== 'object')
     return { ok: false, error: 'Код повреждён: не получается прочитать. Скопируй его ещё раз целиком.' };
-  }
   const obj = data as { v?: unknown; changes?: unknown; note?: unknown };
   if (obj.v !== 1) return { ok: false, error: 'Нужна версия кода 1 ("v":1).' };
   if (!Array.isArray(obj.changes) || obj.changes.length === 0)

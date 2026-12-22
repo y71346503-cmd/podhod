@@ -4,6 +4,7 @@ import { db, updateSettings, type Settings } from '../db/db';
 import { backupDue, backupFileName, checkBackup, makeBackup, TABLES, type Backup, type TableName } from '../logic/backup';
 import { googleCalendarUrl, icsFile } from '../logic/calendar';
 import { addDays, formatDay, formatShort, yerevanNow, type LocalNow, type YMD } from '../logic/dates';
+import type { AppData } from './data';
 import { saveFile, useToast } from './kit';
 
 // ---------- Календарь ----------
@@ -39,7 +40,14 @@ export function CalendarBlock({ settings, now }: { settings: Settings; now: Loca
 }
 
 // ---------- Копия ----------
-async function exportAll(): Promise<Backup> {
+/** Из уже загруженных данных, без ожидания: iPhone открывает «Поделиться» только сразу после нажатия. */
+function exportFromData(d: AppData): Backup {
+  const { active: _active, settings, ...rest } = d;
+  return makeBackup({ ...rest, settings: settings ? [settings] : [] });
+}
+
+/** Прямо из базы — когда экран сломался и загруженных данных нет. */
+export async function exportFromDb(): Promise<Backup> {
   const tables: Partial<Record<TableName, unknown[]>> = {};
   for (const t of TABLES) {
     if (t === 'meta') continue; // незаконченная тренировка в копию не попадает
@@ -48,9 +56,8 @@ async function exportAll(): Promise<Backup> {
   return makeBackup(tables);
 }
 
-async function saveBackup(today: YMD): Promise<boolean> {
-  const b = await exportAll();
-  const saved = await saveFile(backupFileName(today), JSON.stringify(b), 'application/json');
+async function saveBackup(data: AppData, today: YMD): Promise<boolean> {
+  const saved = await saveFile(backupFileName(today), JSON.stringify(exportFromData(data)), 'application/json');
   if (saved) await updateSettings({ lastBackupAt: today, backupNagAfter: null });
   return saved;
 }
@@ -66,7 +73,7 @@ async function restore(b: Backup) {
   });
 }
 
-export function BackupBlock({ settings, now }: { settings: Settings; now: LocalNow }) {
+export function BackupBlock({ data, settings, now }: { data: AppData; settings: Settings; now: LocalNow }) {
   const toast = useToast();
   const file = useRef<HTMLInputElement>(null);
   const [pending, setPending] = useState<Backup | null>(null);
@@ -94,7 +101,7 @@ export function BackupBlock({ settings, now }: { settings: Settings; now: LocalN
         disabled={busy}
         onClick={() => {
           setBusy(true);
-          void saveBackup(now.ymd)
+          void saveBackup(data, now.ymd)
             .then((ok) => ok && toast({ text: 'Копия сохранена' }))
             .catch(() => toast({ text: 'Не вышло сохранить копию' }))
             .finally(() => setBusy(false));
@@ -148,7 +155,7 @@ export function BackupBlock({ settings, now }: { settings: Settings; now: LocalN
 }
 
 /** Раз в месяц на «Прогрессе»: без тревоги, можно отложить. */
-export function BackupNag({ settings, today }: { settings: Settings; today: YMD }) {
+export function BackupNag({ data, settings, today }: { data: AppData; settings: Settings; today: YMD }) {
   const toast = useToast();
   if (!backupDue(settings, today)) return null;
   return (
@@ -161,7 +168,11 @@ export function BackupNag({ settings, today }: { settings: Settings; today: YMD 
         </button>
         <button
           className="btn grow"
-          onClick={() => void saveBackup(today).then((ok) => ok && toast({ text: 'Копия сохранена' }))}
+          onClick={() =>
+            void saveBackup(data, today)
+              .then((ok) => ok && toast({ text: 'Копия сохранена' }))
+              .catch(() => toast({ text: 'Не вышло сохранить копию' }))
+          }
         >
           Сохранить
         </button>

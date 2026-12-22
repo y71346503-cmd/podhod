@@ -1,11 +1,13 @@
 // Разбор надиктованного текста правилами, без ИИ.
 // «отжимания 12 10, присед 15 15, планка 40» → упражнения и подходы.
-import type { ExId } from './exercises';
+import { isGym, type ExId } from './exercises';
 import type { Feel } from './program';
 
 export interface ParsedSet {
   reps: number;
   feel?: Feel;
+  /** Только для упражнений зала */
+  kg?: number;
 }
 export interface ParsedEntry {
   ex: ExId;
@@ -116,6 +118,8 @@ type Tok =
   | { k: 'reps' }
   | { k: 'min' }
   | { k: 'sec' }
+  | { k: 'kg' }
+  | { k: 'not' }
   | { k: 'last' }
   | { k: 'feel'; f: Feel }
   | { k: 'filler' }
@@ -129,7 +133,8 @@ const FILLER = [
   'потом', 'затем', 'сегодня', 'сделал', 'сделала', 'сделали', 'выполнил', 'было', 'был', 'была', 'всего',
   'итого', 'получилось', 'смог', 'штук', 'рюкзак', 'обычн', 'медленн', 'колен', 'стол', 'стул', 'груди',
   'гантел', 'блок', 'верхн', 'леж', 'сид', 'ногой', 'ноги', 'руки', 'рукой', 'каждой', 'каждую', 'сторону',
-  'стороны', 'бок', 'без', 'проблем', 'это', 'мой', 'мои', 'первый', 'второй', 'третий', 'потом', 'тоже',
+  'стороны', 'бок', 'без', 'проблем', 'это', 'мой', 'мои', 'первый', 'второй', 'третий', 'тоже',
+  'вес', 'весом', 'очень', 'слишком', 'особо', 'совсем', 'сильно', 'довольно', 'немного', 'чуть',
 ];
 
 function classify(t: string): Tok {
@@ -139,7 +144,11 @@ function classify(t: string): Tok {
   if (t === 'раз' || t === 'раза' || t.startsWith('повтор')) return { k: 'reps' };
   if (t.startsWith('мин')) return { k: 'min' };
   if (t === 'с' || t === 'сек' || t.startsWith('секунд')) return { k: 'sec' };
+  if (t === 'кг' || t.startsWith('кило')) return { k: 'kg' };
   if (t.startsWith('последн')) return { k: 'last' };
+  if (t === 'не') return { k: 'not' };
+  if (t.startsWith('нелегк')) return { k: 'feel', f: 'hard' };
+  if (t.startsWith('не') && HARD.some((s) => t.startsWith(s, 2))) return { k: 'feel', f: 'ok' };
   if (HARD.some((s) => t.startsWith(s))) return { k: 'feel', f: 'hard' };
   if (EASY.some((s) => t.startsWith(s))) return { k: 'feel', f: 'easy' };
   if (OK.some((s) => t === s || (s.length > 2 && t.startsWith(s)))) return { k: 'feel', f: 'ok' };
@@ -147,24 +156,45 @@ function classify(t: string): Tok {
   return { k: 'word', w: t };
 }
 
-/** Минуты в секунды: «1 минута 10 секунд» → 70, «минуту» → 60. */
+/** Вынимает вес: «20 кг», «по 20 кг» → 20. Остальное — подходы и повторы. */
+function takeKg(toks: Tok[]): { toks: Tok[]; kg?: number } {
+  const out: Tok[] = [];
+  let kg: number | undefined;
+  for (let i = 0; i < toks.length; i++) {
+    const t = toks[i];
+    if (t.k === 'num' && toks[i + 1]?.k === 'kg') {
+      if (t.n > 0 && t.n < 500) kg = t.n;
+      if (out.at(-1)?.k === 'po') out.pop();
+      i++;
+    } else if (t.k !== 'kg') out.push(t);
+  }
+  return { toks: out, kg };
+}
+
+/** Минуты в секунды: «1 минута 10 секунд» → 70, «минута тридцать» → 90, «минуту» → 60. */
 function foldTime(toks: Tok[]): Tok[] {
   const out: Tok[] = [];
+  /** Секунды сразу после минут. «Минута два раза» и «минута минута» — это не секунды. */
+  const tail = (i: number): { sec: number; len: number } => {
+    const a = toks[i];
+    const b = toks[i + 1]?.k;
+    if (a?.k !== 'num' || a.n >= 60) return { sec: 0, len: 0 };
+    if (b === 'sec') return { sec: a.n, len: 2 };
+    if (a.n < 5 || b === 'min' || b === 'po' || b === 'sets' || b === 'reps') return { sec: 0, len: 0 };
+    return { sec: a.n, len: 1 };
+  };
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i];
     if (t.k === 'num' && toks[i + 1]?.k === 'min') {
-      let v = t.n * 60;
-      i++;
-      const a = toks[i + 1];
-      if (a?.k === 'num' && toks[i + 2]?.k === 'sec') {
-        v += a.n;
-        i += 2;
-      }
-      out.push({ k: 'num', n: v });
+      const s = tail(i + 2);
+      out.push({ k: 'num', n: t.n * 60 + s.sec });
+      i += 1 + s.len;
       continue;
     }
     if (t.k === 'min') {
-      out.push({ k: 'num', n: 60 });
+      const s = tail(i + 1);
+      out.push({ k: 'num', n: 60 + s.sec });
+      i += s.len;
       continue;
     }
     if (t.k === 'sec') continue;
@@ -176,21 +206,34 @@ function foldTime(toks: Tok[]): Tok[] {
 interface GroupResult {
   reps: number[];
   feel?: Feel;
+  kg?: number;
   last: boolean;
   unknown: boolean;
 }
 
 function readGroup(raw: Tok[]): GroupResult {
-  const toks = foldTime(raw);
+  const { toks: noKg, kg } = takeKg(raw);
+  const toks = foldTime(noKg);
   const reps: number[] = [];
   let feel: Feel | undefined;
   let last = false;
   let unknown = false;
+  // «не тяжело», «не очень тяжело» → нормально; «не легко» → тяжело.
+  let not = false;
   for (const t of toks) {
-    if (t.k === 'feel') feel = feel === 'hard' ? 'hard' : t.f;
-    else if (t.k === 'last') last = true;
-    else if (t.k === 'word') unknown = true;
+    if (t.k === 'not') {
+      not = true;
+      continue;
+    }
+    if (t.k === 'filler') continue;
+    if (t.k === 'feel') {
+      const f: Feel = !not ? t.f : t.f === 'hard' ? 'ok' : 'hard';
+      feel = feel === 'hard' ? 'hard' : f;
+    } else if (t.k === 'last') last = true;
+    else if (t.k === 'word' || not) unknown = true;
+    not = false;
   }
+  if (not) unknown = true;
   const meaningful = toks.filter((t) => t.k === 'num' || t.k === 'po' || t.k === 'sets' || t.k === 'reps');
   const repeat = (r: number, times: number) => {
     for (let j = 0; j < Math.min(times, 10); j++) reps.push(r);
@@ -247,6 +290,7 @@ function readGroup(raw: Tok[]): GroupResult {
   return {
     reps: reps.map((r) => Math.round(r)).filter((r) => r > 0 && r < 1000),
     feel,
+    kg,
     last,
     unknown,
   };
@@ -256,12 +300,21 @@ function normalize(s: string): string {
   return s
     .toLowerCase()
     .replace(/ё/g, 'е')
+    .replace(/(\d{1,2}):([0-5]\d)(?!\d)/g, '$1 мин $2 сек')
     .replace(/(\d)\s*[xх×*]\s*(\d)/g, '$1 по $2')
     .replace(/(\d)([а-яa-z])/g, '$1 $2')
     .replace(/([а-яa-z])(\d)/g, '$1 $2')
     .replace(/[:\-–—()«»"'+/]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+/** Вес ставим подходам без веса. Для домашних упражнений веса в записи нет — вернём false, уйдёт в заметку. */
+function applyKg(ex: ExId, sets: ParsedSet[], kg: number | undefined): boolean {
+  if (kg == null) return true;
+  if (!isGym(ex)) return false;
+  for (const s of sets) if (s.kg == null) s.kg = kg;
+  return true;
 }
 
 function applyFeel(sets: ParsedSet[], feel: Feel | undefined, lastOnly: boolean) {
@@ -284,7 +337,9 @@ export function parseWorkoutText(text: string): ParseResult {
     return e;
   };
 
-  const segments = text.split(/[,;\n!?]+|\.(?!\d)/).map((s) => s.trim()).filter(Boolean);
+  // «22,5 кг» — одно число, а не два куска.
+  const joined = text.replace(/(\d),(\d{1,2})(?=\s*(?:кг|кило))/gi, '$1.$2');
+  const segments = joined.split(/[,;\n!?]+|\.(?!\d)/).map((s) => s.trim()).filter(Boolean);
 
   for (const original of segments) {
     const words = wordsToNumbers(normalize(original).split(' ').filter(Boolean));
@@ -305,11 +360,12 @@ export function parseWorkoutText(text: string): ParseResult {
     if (!marks.length) {
       const g = readGroup(toks(0, words.length));
       unknown = g.unknown;
-      if (lastEntry && (g.reps.length || g.feel)) {
+      if (lastEntry && (g.reps.length || g.feel || g.kg != null)) {
         const added: ParsedSet[] = g.reps.map((reps) => ({ reps }));
         lastEntry.sets.push(...added);
         if (g.last) applyFeel(lastEntry.sets, g.feel, true);
         else applyFeel(added.length ? added : lastEntry.sets, g.feel, false);
+        if (!applyKg(lastEntry.ex, lastEntry.sets, g.kg)) unknown = true;
         produced = true;
       }
     } else {
@@ -340,6 +396,7 @@ export function parseWorkoutText(text: string): ParseResult {
         const added = g.reps.map((reps) => ({ reps }) as ParsedSet);
         e.sets.push(...added);
         applyFeel(added, g.feel, g.last);
+        if (!applyKg(grp.ex, added, g.kg)) unknown = true;
         lastEntry = e;
         produced = true;
       }

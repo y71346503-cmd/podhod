@@ -111,7 +111,14 @@ export interface Suggestion {
   price?: number | null;
   where: string;
   place?: Place;
+  /** До скольки открыто */
+  until?: string;
 }
+
+/** Столько минут нужно, чтобы дойти и успеть взять. */
+const TIME_TO_GET = { cafe: 30, store: 15 } as const;
+const openLongEnough = (p: Place, minutes: number) =>
+  isOpenAt(p, minutes) && isOpenAt(p, (minutes + TIME_TO_GET[p.kind]) % 1440);
 
 /** Три варианта «что взять сейчас» из открытых мест и магазинов. */
 export function suggest(inp: {
@@ -124,12 +131,12 @@ export function suggest(inp: {
   const fits = (price?: number | null) => inp.budgetLeft == null || price == null || price <= inp.budgetLeft;
   const rotate = <T,>(arr: T[], k: number) => (arr.length ? [...arr.slice(k % arr.length), ...arr.slice(0, k % arr.length)] : arr);
 
-  const open = inp.places.filter((p) => isOpenAt(p, inp.minutes));
+  const open = inp.places.filter((p) => openLongEnough(p, inp.minutes));
   const cafeOptions = open
     .filter((p) => p.kind === 'cafe')
     .map((p) => {
       const best = [...p.dishes].filter((d) => fits(d.price)).sort((a, b) => b.protein - a.protein)[0];
-      return best ? { key: `${p.id}:${best.id}`, name: best.name, protein: best.protein, price: best.price, where: p.name, place: p } : null;
+      return best ? { key: `${p.id}:${best.id}`, name: best.name, protein: best.protein, price: best.price, where: p.name, place: p, until: hm(p.open) === hm(p.close) ? undefined : p.close } : null;
     })
     .filter((x): x is NonNullable<typeof x> => !!x)
     .sort((a, b) => b.protein - a.protein || a.where.localeCompare(b.where));

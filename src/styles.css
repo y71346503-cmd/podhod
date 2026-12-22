@@ -6,9 +6,9 @@
   --text: #1a1d1b;
   --muted: #5f6661;
   --line: #dcd9d1;
-  --accent: #d4531f;
+  --accent: #c84a1b;
   --accent-ink: #ffffff;
-  --signal: #d4531f;
+  --signal: #c84a1b;
   --radius: 18px;
   --gutter: 16px;
   --tabbar: 64px;
@@ -53,6 +53,21 @@ body {
 
 body {
   min-height: 100dvh;
+}
+
+/* Часы и заряд iPhone рисует белым поверх приложения: в светлой теме им нужна тёмная полоска. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--safe-top);
+  background: #2b302d;
+  z-index: 70;
+}
+@media (prefers-color-scheme: dark) {
+  body::before {
+    background: var(--bg);
+  }
 }
 
 #root {
@@ -324,7 +339,8 @@ hr {
 .days {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
-  gap: 6px;
+  gap: 3px;
+  margin: 0 -4px; /* чтобы каждый день был не уже 44 px */
 }
 
 .days button {
@@ -629,7 +645,15 @@ textarea.input {
 .workout.signal .sub,
 .workout.signal .small {
   color: var(--accent-ink);
-  opacity: 0.85;
+}
+
+.workout.signal .card,
+.workout.signal .athlete {
+  color: var(--text);
+}
+
+.workout.signal .card .small {
+  color: var(--muted);
 }
 
 .progress-dots {
@@ -660,10 +684,11 @@ textarea.input {
 }
 
 .workout.signal .progress-dots i {
-  background: rgb(0 0 0 / 0.2);
+  background: rgb(0 0 0 / 0.25);
 }
 
-.workout.signal .progress-dots i.on {
+.workout.signal .progress-dots i.on,
+.workout.signal .progress-dots i.cur {
   background: currentColor;
 }
 
@@ -672,14 +697,6 @@ textarea.input {
   line-height: 1.15;
   font-weight: 760;
   letter-spacing: -0.02em;
-}
-
-.huge {
-  font-size: min(42vw, 220px);
-  font-weight: 780;
-  line-height: 0.95;
-  letter-spacing: -0.04em;
-  text-align: center;
 }
 
 .big-num {
@@ -698,23 +715,6 @@ textarea.input {
   font-size: 17px;
 }
 
-.scheme {
-  width: 100%;
-  height: auto;
-  color: var(--text);
-  background: var(--surface);
-  border-radius: 16px;
-  padding: 8px 4px;
-}
-
-.scheme .prop {
-  color: var(--muted);
-}
-
-.spacer {
-  flex: 1;
-}
-
 .bottom-actions {
   display: flex;
   flex-direction: column;
@@ -723,6 +723,21 @@ textarea.input {
 }
 
 /* ---------- Тост ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .sheet,
+  .sheet-backdrop,
+  .toast {
+    animation: none;
+  }
+  .btn {
+    transition: none;
+  }
+}
+
+.sheet:focus {
+  outline: none;
+}
+
 .toast {
   position: fixed;
   left: 50%;
@@ -870,6 +885,12 @@ a {
   background: var(--surface);
 }
 
+.btn.chip {
+  min-height: 44px;
+  padding: 8px 14px;
+  font-size: 16px;
+}
+
 .btn.disabled {
   opacity: 0.45;
   pointer-events: none;
@@ -977,15 +998,15 @@ a {
 .athlete .a-shadow { fill: var(--a-floor); opacity: 0.5; }
 .athlete .a-cable { stroke: var(--a-iron); stroke-width: 0.7; }
 .athlete.thumb {
-  width: 64px;
+  width: 84px;
+  aspect-ratio: 1.2;
   flex: none;
-  border-radius: 10px;
+  border-radius: 12px;
 }
 
 /* ---------- Карточка упражнения ---------- */
 :root {
   --mm-main: #2f6b68;
-  --mm-also: rgba(47, 107, 104, 0.42);
   --mm-hot: #e0301f;
   --mm-hot2: #f3a08f;
   --mm-off: #dcd8cf;
@@ -994,7 +1015,6 @@ a {
 @media (prefers-color-scheme: dark) {
   :root {
     --mm-main: #5fa39c;
-    --mm-also: rgba(95, 163, 156, 0.42);
     --mm-hot: #ee4a38;
     --mm-hot2: #a4564a;
     --mm-off: #343a37;
@@ -1007,7 +1027,10 @@ a {
 .mm-also { fill: var(--mm-hot2); }
 .mm-off { fill: var(--mm-off); }
 .mm-base { fill: var(--mm-base); }
-.muscles { display: flex; gap: 12px; align-items: center; }
+.muscles { display: flex; flex-direction: column; gap: 12px; }
+.muscle-views { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.muscle-views figure { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.muscle-views .athlete { aspect-ratio: 0.62; max-width: 190px; }
 .mm-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 .mm-dot.main { background: var(--mm-hot); }
 .mm-dot.also { background: var(--mm-hot2); }
@@ -1031,12 +1054,22 @@ ul.mistakes li::marker { color: var(--muted); }
 .ring svg { width: 100%; height: 100%; display: block; }
 .ring-bg { fill: none; stroke: var(--surface-2); stroke-width: 6; }
 .ring-fg { fill: none; stroke: var(--mm-main); stroke-width: 6; stroke-linecap: round; transition: stroke-dashoffset 0.25s linear; }
-.workout.signal .ring-fg { stroke: var(--signal); }
+.workout.signal .ring-fg { stroke: currentColor; }
+.workout.signal .ring-bg { stroke: rgb(0 0 0 / 0.2); }
 .ring-in { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 .ring-num { font-size: 34px; font-weight: 720; line-height: 1; }
 .ring-num.big { font-size: 52px; }
+/* Удержание: цифры видно с пола, когда телефон лежит рядом. */
+.ring.far { --ring: min(78vw, 42dvh, 360px); width: var(--ring); height: var(--ring); }
+.ring.far .ring-num { font-size: calc(var(--ring) * 0.5); font-weight: 780; letter-spacing: -0.04em; line-height: 0.9; }
+.ring.far .ring-num.long { font-size: calc(var(--ring) * 0.36); }
+.ring-sub { font-size: 17px; font-weight: 600; opacity: 0.8; }
+.workout.signal .ring-sub { opacity: 1; }
+.log-mid { margin: auto 0; display: flex; flex-direction: column; gap: 14px; }
+.hold-line { text-align: center; font-weight: 650; font-size: 20px; min-height: 28px; }
+.athlete.hold-anim { width: min(56%, 30dvh); margin: 0 auto; }
 .athlete.compact { width: 78%; margin: 0 auto; }
-.athlete.next-anim { width: 108px; border-radius: 12px; }
+.athlete.next-anim { max-height: 26dvh; border-radius: 12px; }
 .next-card { flex-direction: column; align-items: stretch; gap: 6px; text-align: left; width: 100%; padding: 12px 14px; }
 .anim-btn { padding: 0; width: 100%; min-height: 0; }
 .done-head { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; margin-top: 12px; }

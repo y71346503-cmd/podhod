@@ -1,6 +1,8 @@
-// Карта мышц: силуэт спереди и сзади, работающие мышцы закрашены.
-import type { ReactNode } from 'react';
+// Какие мышцы работают: атлет спереди и сзади. Без 3D — плоский силуэт.
+import { useState, type ReactNode } from 'react';
+import type { AnimId } from '../logic/poses';
 import type { MuscleId } from '../logic/technique';
+import { Athlete3D, has3D } from './Athlete';
 
 type Part = { m?: MuscleId; el: (cls: string, key: string) => ReactNode };
 
@@ -61,11 +63,26 @@ function Body({ parts, main, also, x }: { parts: Part[]; main: Set<MuscleId>; al
   );
 }
 
-export function MuscleMap({ main, also }: { main: MuscleId[]; also: MuscleId[] }) {
+export function MuscleMap({ id, main, also }: { id: AnimId; main: MuscleId[]; also: MuscleId[] }) {
+  const [flat, setFlat] = useState(() => !has3D());
+  if (flat) return <FlatMap main={main} also={also} />;
+  return (
+    <div className="muscle-views">
+      {([['спереди', 0], ['сзади', Math.PI]] as const).map(([side, yaw]) => (
+        <figure key={side}>
+          <Athlete3D id="stand" hot={id} yaw={yaw} still label={`Какие мышцы работают, вид ${side}`} onFail={() => setFlat(true)} />
+          <figcaption className="small">{side}</figcaption>
+        </figure>
+      ))}
+    </div>
+  );
+}
+
+function FlatMap({ main, also }: { main: MuscleId[]; also: MuscleId[] }) {
   const m = new Set(main);
   const a = new Set(also);
   return (
-    <svg className="muscle-map" viewBox="0 0 128 134" role="img" aria-label="Какие мышцы работают">
+    <svg className="muscle-map" style={{ margin: "0 auto" }} viewBox="0 0 128 134" role="img" aria-label="Какие мышцы работают">
       <Body parts={FRONT} main={m} also={a} x={2} />
       <Body parts={BACK} main={m} also={a} x={66} />
       <text x={32} y={133} textAnchor="middle">спереди</text>

@@ -22,7 +22,7 @@ describe('итоги', () => {
         { ex: 'pull', step: 1, sets: [] },
       ],
       5000,
-      5000 + 14 * 60_000,
+      14,
       hist,
     );
     expect(s.minutes).toBe(14);
@@ -33,11 +33,11 @@ describe('итоги', () => {
     expect(s.lines.map((l) => l.vs)).toEqual(['+2 повтора к прошлому разу', 'новая ступень', 'первый раз']);
   });
   it('меньше, чем в прошлый раз, — без подписи', () => {
-    const s = summarize([{ ex: 'push', step: 2, sets: [{ reps: 8 }] }], 5000, 6000, [w(1000, [{ ex: 'push', step: 2, sets: [{ reps: 10 }] }])]);
+    const s = summarize([{ ex: 'push', step: 2, sets: [{ reps: 8 }] }], 5000, 1, [w(1000, [{ ex: 'push', step: 2, sets: [{ reps: 10 }] }])]);
     expect(s.lines[0].vs).toBeNull();
   });
   it('зал: прибавка веса', () => {
-    const s = summarize([{ ex: 'g_bench', sets: [{ reps: 10, kg: 12.5 }] }], 5000, 6000, [w(1000, [{ ex: 'g_bench', sets: [{ reps: 10, kg: 10 }] }])]);
+    const s = summarize([{ ex: 'g_bench', sets: [{ reps: 10, kg: 12.5 }] }], 5000, 1, [w(1000, [{ ex: 'g_bench', sets: [{ reps: 10, kg: 10 }] }])]);
     expect(s.lines[0].vs).toBe('+2,5 кг к прошлому разу');
   });
 });

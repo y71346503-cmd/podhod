@@ -1,5 +1,5 @@
 // Первый запуск: вес и возраст → дни → тест силы → стартовые ступени. Меньше двух минут.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { askPersist, db } from '../db/db';
 import { WEEKDAYS, yerevanNow } from '../logic/dates';
 import { HOME, HOME_CODES, type HomeCode } from '../logic/exercises';
@@ -72,18 +72,18 @@ export function TestFields({ v, set, hasBar }: { v: TestValues; set: (v: TestVal
       <p className="note">{TEST_HINT}</p>
       <div className="field">
         <label htmlFor="t-push">Отжимания, сколько раз</label>
-        <NumberInput id="t-push" value={v.push} onChange={(x) => set({ ...v, push: x })} placeholder="например, 8" />
+        <NumberInput id="t-push" max={200} value={v.push} onChange={(x) => set({ ...v, push: x })} placeholder="например, 8" />
         <span className="small">Обычные, от пола. Ни одного — ставь 0.</span>
       </div>
       <div className="field">
         <label htmlFor="t-squat">Приседания, сколько раз</label>
-        <NumberInput id="t-squat" value={v.squat} onChange={(x) => set({ ...v, squat: x })} placeholder="например, 20" />
+        <NumberInput id="t-squat" max={500} value={v.squat} onChange={(x) => set({ ...v, squat: x })} placeholder="например, 20" />
       </div>
       <div className="field">
         <label htmlFor="t-plank">Планка, секунды</label>
         <div className="row">
           <div className="grow">
-            <NumberInput id="t-plank" value={v.plank} onChange={(x) => set({ ...v, plank: x })} placeholder="например, 30" />
+            <NumberInput id="t-plank" max={1200} value={v.plank} onChange={(x) => set({ ...v, plank: x })} placeholder="например, 30" />
           </div>
           <PlankTimer onStop={(s) => set({ ...v, plank: s })} />
         </div>
@@ -91,20 +91,55 @@ export function TestFields({ v, set, hasBar }: { v: TestValues; set: (v: TestVal
       {hasBar && (
         <div className="field">
           <label htmlFor="t-pull">Подтягивания (можно пропустить)</label>
-          <NumberInput id="t-pull" value={v.pullups} onChange={(x) => set({ ...v, pullups: x })} placeholder="пусто — пропустить" />
+          <NumberInput id="t-pull" max={100} value={v.pullups} onChange={(x) => set({ ...v, pullups: x })} placeholder="пусто — пропустить" />
         </div>
       )}
     </div>
   );
 }
 
+interface Draft {
+  step: number;
+  weight: number | null;
+  adult: boolean | null;
+  days: number[];
+  hasBar: boolean;
+  test: TestValues;
+}
+const EMPTY: Draft = {
+  step: 0,
+  weight: null,
+  adult: null,
+  days: [1, 3, 5],
+  hasBar: false,
+  test: { push: null, squat: null, plank: null, pullups: null },
+};
+
+/** Ответы сохраняются по ходу: тест силы занимает время, и телефон может закрыть приложение. */
 export function Onboarding() {
-  const [step, setStep] = useState(0);
-  const [weight, setWeight] = useState<number | null>(null);
-  const [adult, setAdult] = useState<boolean | null>(null);
-  const [days, setDays] = useState<number[]>([1, 3, 5]);
-  const [hasBar, setHasBar] = useState(false);
-  const [test, setTest] = useState<TestValues>({ push: null, squat: null, plank: null, pullups: null });
+  const [draft, setDraft] = useState<Draft | null>(null);
+  useEffect(() => {
+    void db.meta
+      .get('draft')
+      .then((m) => setDraft({ ...EMPTY, ...(m?.value as Partial<Draft> | undefined) }))
+      .catch(() => setDraft(EMPTY));
+  }, []);
+  return draft && <Steps initial={draft} />;
+}
+
+function Steps({ initial }: { initial: Draft }) {
+  const [step, setStep] = useState(initial.step);
+  const [weight, setWeight] = useState(initial.weight);
+  const [adult, setAdult] = useState(initial.adult);
+  const [days, setDays] = useState(initial.days);
+  const [hasBar, setHasBar] = useState(initial.hasBar);
+  const [test, setTest] = useState(initial.test);
+  useEffect(() => {
+    void db.meta.put({ key: 'draft', value: { step, weight, adult, days, hasBar, test } satisfies Draft });
+  }, [step, weight, adult, days, hasBar, test]);
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [step]);
   const [busy, setBusy] = useState(false);
 
   const today = yerevanNow().ymd;
@@ -119,7 +154,8 @@ export function Onboarding() {
   async function finish() {
     if (!steps || weight == null || adult == null) return;
     setBusy(true);
-    await db.transaction('rw', db.settings, db.tests, async () => {
+    await db.transaction('rw', db.settings, db.tests, db.meta, async () => {
+      await db.meta.delete('draft');
       await db.settings.put({
         key: 'me',
         weightKg: weight,
@@ -162,8 +198,10 @@ export function Onboarding() {
           <div className="card">
             <div className="field">
               <label htmlFor="w">Вес, кг</label>
-              <NumberInput id="w" decimal value={weight} onChange={setWeight} placeholder="например, 60" big />
-              <span className="small">Нужен только для нормы белка.</span>
+              <NumberInput id="w" decimal max={999} value={weight} onChange={setWeight} placeholder="например, 60" big />
+              <span className="small">
+                {weight != null && weight >= 10 && !okWeight ? 'Напиши от 25 до 250 кг.' : 'Нужен только для нормы белка.'}
+              </span>
             </div>
             <div className="field">
               <span className="label">Мне уже 18</span>

@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 // ---------- Иконки ----------
 const paths = {
@@ -27,18 +28,58 @@ export function Icon({ name, size = 24 }: { name: keyof typeof paths; size?: num
   );
 }
 
+/** Двойное нажатие не должно сохранять дважды: пока первое не закончилось, второе пропускаем. */
+export function useLock() {
+  const busy = useRef(false);
+  return useCallback(async (fn: () => Promise<unknown>) => {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      await fn();
+    } finally {
+      busy.current = false;
+    }
+  }, []);
+}
+
 // ---------- Шторка ----------
+// Пока шторка открыта, всё под ней недоступно: ни пальцем, ни экранному диктору.
+let sheets = 0;
+export const sheetOpen = () => sheets > 0;
+function holdPage(by: 1 | -1) {
+  sheets += by;
+  const root = document.getElementById('root');
+  if (root) root.inert = sheets > 0;
+  document.body.style.overflow = sheets > 0 ? 'hidden' : '';
+}
+
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const from = document.activeElement as HTMLElement | null;
+    holdPage(1);
+    box.current?.focus({ preventScroll: true });
     return () => {
-      document.body.style.overflow = prev;
+      holdPage(-1);
+      if (from?.isConnected) from.focus({ preventScroll: true });
     };
   }, []);
-  return (
+  return createPortal(
     <div className="sheet-backdrop" onClick={onClose} role="presentation">
-      <div className="sheet" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
+      <div
+        className="sheet"
+        ref={box}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return;
+          e.stopPropagation();
+          onClose();
+        }}
+      >
         <div className="sheet-head">
           <h2>{title}</h2>
           <button className="icon-btn" onClick={onClose} aria-label="Закрыть">
@@ -47,7 +88,8 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -112,8 +154,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastCtx.Provider value={show}>
       {children}
+      {createPortal(
+        <div role="status">
       {msg && (
-        <div className="toast" role="status">
+        <div className="toast" key={msg.id}>
           <span className="grow">{msg.text}</span>
           {msg.action && (
             <button
@@ -126,6 +170,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             </button>
           )}
         </div>
+      )}
+        </div>,
+        document.body,
       )}
     </ToastCtx.Provider>
   );
@@ -188,6 +235,8 @@ export function NumberInput(props: {
   id?: string;
   big?: boolean;
   ariaLabel?: string;
+  /** Больше ввести нельзя: лишняя цифра просто не печатается */
+  max?: number;
 }) {
   const [text, setText] = useState(props.value == null ? '' : String(props.value).replace('.', ','));
   useEffect(() => {
@@ -205,9 +254,12 @@ export function NumberInput(props: {
       aria-label={props.ariaLabel}
       value={text}
       onChange={(e) => {
-        const t = e.target.value.replace(/[^\d.,]/g, '');
-        setText(t);
+        const t = props.decimal
+          ? e.target.value.replace(/[^\d.,]/g, '').replace(/^(\d*[.,]?\d{0,2}).*$/, '$1')
+          : e.target.value.replace(/\D/g, '');
         const n = Number(t.replace(',', '.'));
+        if (n > (props.max ?? 100_000)) return;
+        setText(t);
         props.onChange(t.trim() === '' || Number.isNaN(n) ? null : n);
       }}
     />

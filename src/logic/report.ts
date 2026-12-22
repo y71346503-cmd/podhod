@@ -19,6 +19,13 @@ export interface Measure {
   arm?: number | null;
 }
 
+/** Первый и последний замер одного места. null — ещё не меряли; was: null — замер пока один. */
+export function measurePair(ms: Measure[], key: 'chest' | 'arm'): { was: number | null; now: number } | null {
+  const xs = ms.map((m) => m[key]).filter((x): x is number => x != null);
+  if (!xs.length) return null;
+  return { was: xs.length > 1 ? xs[0] : null, now: xs[xs.length - 1] };
+}
+
 export interface ReportInput {
   today: YMD;
   adult: boolean;

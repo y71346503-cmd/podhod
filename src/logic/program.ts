@@ -310,6 +310,20 @@ export function plannedSetsFor(sets: number, week: number, brk: number): number 
   return n;
 }
 
+/** Ступени, которые положены в этот день: с учётом отложенного повышения и перерыва. */
+export function stepsOn(
+  profile: Pick<Profile, 'startDate' | 'hasBar' | 'pauses' | 'initialSteps'>,
+  workouts: WorkoutLog[],
+  plans: PlanEvent[],
+  date: YMD,
+): Record<HomeCode, number> {
+  const st0 = deriveState(profile, workouts, plans);
+  const st = breakLevel(lastWorkoutDate(workouts, date), date) === 2 ? afterLongBreak(st0) : st0;
+  const week = programWeek(profile.startDate, date, profile.pauses);
+  const step = (c: HomeCode) => transition(st[c] ?? newGymState(week), c, { week, hasBar: profile.hasBar }).s.step;
+  return Object.fromEntries(HOME_CODES.map((c) => [c, step(c)])) as Record<HomeCode, number>;
+}
+
 /** Текущее состояние программы: проигрываем историю по порядку. */
 export function deriveState(
   profile: Pick<Profile, 'startDate' | 'hasBar' | 'pauses' | 'initialSteps'>,
@@ -501,6 +515,7 @@ export function weekProgress(days: number[], workouts: WorkoutLog[], today: YMD)
 export interface DayStatus {
   kind: 'sick' | 'done' | 'rest' | 'train';
   reason?: 'after-full' | 'not-scheduled';
+  /** Сегодня не по плану, но потренироваться можно: пропущен день или это самая первая тренировка */
   canMakeUp?: boolean;
 }
 
@@ -509,6 +524,8 @@ export function dayStatus(inp: {
   workouts: WorkoutLog[];
   today: YMD;
   sick: boolean;
+  startDate?: YMD;
+  pauses?: Pause[];
 }): DayStatus {
   const { days, workouts, today } = inp;
   if (inp.sick) return { kind: 'sick' };
@@ -521,9 +538,15 @@ export function dayStatus(inp: {
   const mon = mondayOf(today);
   const missed = days.some((d) => {
     const dt = addDays(mon, d - 1);
-    return dt < today && !workouts.some((w) => w.date === dt);
+    if (dt >= today || (inp.startDate && dt < inp.startDate)) return false;
+    if (inp.pauses?.some((p) => p.from <= dt && (!p.to || dt < p.to))) return false;
+    return !workouts.some((w) => w.date === dt);
   });
-  return { kind: 'rest', reason: 'not-scheduled', canMakeUp: missed && wp.done < wp.planned };
+  return {
+    kind: 'rest',
+    reason: 'not-scheduled',
+    canMakeUp: !workouts.length || (missed && wp.done < wp.planned),
+  };
 }
 
 const nextDay = (d: number) => (d === 7 ? 1 : d + 1);

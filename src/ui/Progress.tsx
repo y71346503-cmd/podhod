@@ -1,8 +1,9 @@
 // Экран «Прогресс»: неделя, тест силы до/после, замеры, история, обмен с Claude.
 import { useMemo, useState } from 'react';
+import type { Table } from 'dexie';
 import { db, type Settings } from '../db/db';
 import { addDays, diffDays, formatDay, formatShort, type LocalNow } from '../logic/dates';
-import { exArea, exName, HOME_CODES, type HomeCode } from '../logic/exercises';
+import { exArea, exName, HOME_CODES, isGym, type HomeCode } from '../logic/exercises';
 import { checkPlanCode, type PlanCheck } from '../logic/planCode';
 import {
   deriveState,
@@ -13,16 +14,18 @@ import {
   retestDue,
   weekProgress,
   type EntryLog,
+  type Feel,
   type StrengthTest,
   type Version,
   type WorkoutLog,
 } from '../logic/program';
-import { buildReport, VERSION_RU, type Measure } from '../logic/report';
+import { overallFeel } from '../logic/parse';
+import { buildReport, measurePair, VERSION_RU, type Measure } from '../logic/report';
 import { BackupNag } from './Backup';
 import { MonthCard } from './MonthCard';
 import type { AppData } from './data';
 import { profileOf } from './data';
-import { copyText, Icon, NumberInput, Seg, Sheet, useToast } from './kit';
+import { copyText, Icon, NumberInput, Seg, Sheet, useLock, useToast } from './kit';
 import { TestFields, type TestValues } from './Onboarding';
 
 export const MEASURE_HINT = 'Меряй утром, в одном и том же месте. Внешне разница обычно видна через 2–3 месяца.';
@@ -31,7 +34,7 @@ const isHold = (e: EntryLog) => holdTarget(e.ex, e.step ?? 1) != null;
 const setsText = (e: EntryLog) =>
   e.sets.map((s) => `${s.reps}${isHold(e) ? ' с' : ''}${s.kg != null ? ` × ${String(s.kg).replace('.', ',')} кг` : ''}`).join(', ') || '—';
 
-type SheetKind = null | 'test' | 'measure' | 'plan' | { edit: WorkoutLog };
+type SheetKind = null | 'plan' | { test: StrengthTest | null } | { measure: Measure | null } | { edit: WorkoutLog };
 
 export function Progress({ data, settings, now, onSettings }: { data: AppData; settings: Settings; now: LocalNow; onSettings: () => void }) {
   const toast = useToast();
@@ -51,7 +54,6 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
 
   const measures = data.measures;
   const lastMeasure = measures[measures.length - 1];
-  const firstMeasure = measures[0];
   const measureDue = !lastMeasure || diffDays(lastMeasure.date, today) >= 28;
 
   const history = [...data.workouts].sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
@@ -99,7 +101,7 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
         </p>
       </div>
 
-      <BackupNag settings={settings} today={today} />
+      <BackupNag data={data} settings={settings} today={today} />
 
       <MonthCard workouts={data.workouts} walks={data.walks} today={today} />
 
@@ -111,21 +113,22 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
         {testDue ? (
           <>
             <p>Прошло 4 недели. Пора повторить тест, чтобы увидеть, что изменилось.</p>
-            <button className="btn primary block" onClick={() => setSheet('test')}>
+            <button className="btn primary block" onClick={() => setSheet({ test: null })}>
               Пройти тест
             </button>
           </>
         ) : null}
         {first && last && <TestBars first={first} last={last} />}
         {tests.length < 2 && <p className="small">После второго теста здесь будет «было → стало».</p>}
-        {!testDue && nextTest && (
-          <p className="small">
-            Следующий тест: {formatDay(nextTest)}.{' '}
-            <button className="btn ghost" style={{ padding: 0, minHeight: 0 }} onClick={() => setSheet('test')}>
-              Пройти раньше
+        {!testDue && (
+          <div className="row between">
+            <span className="small">{nextTest ? `Следующий тест: ${formatDay(nextTest)}` : 'Тестов пока нет'}</span>
+            <button className="btn ghost" onClick={() => setSheet({ test: null })}>
+              {nextTest ? 'Пройти раньше' : 'Пройти тест'}
             </button>
-          </p>
+          </div>
         )}
+        <Fix rows={tests} onPick={(t) => setSheet({ test: t })} />
       </div>
 
       <div className="card">
@@ -134,24 +137,24 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
         {lastMeasure && (
           <div className="stack">
             {(['chest', 'arm'] as const).map((k) => {
-              const a = firstMeasure?.[k];
-              const b = lastMeasure[k];
-              if (b == null && a == null) return null;
+              const p = measurePair(measures, k);
+              if (!p) return null;
               return (
                 <div className="row between" key={k}>
                   <span>{k === 'chest' ? 'Грудь' : 'Рука'}</span>
                   <span className="num">
-                    {a != null && firstMeasure !== lastMeasure ? `${cm(a)} → ` : ''}
-                    {b != null ? cm(b) : '—'} см
+                    {p.was != null ? `${cm(p.was)} → ` : ''}
+                    {cm(p.now)} см
                   </span>
                 </div>
               );
             })}
           </div>
         )}
-        <button className={`btn block${measureDue ? '' : ' outline'}`} onClick={() => setSheet('measure')}>
+        <button className={`btn block${measureDue ? '' : ' outline'}`} onClick={() => setSheet({ measure: null })}>
           Записать замеры
         </button>
+        <Fix rows={measures} onPick={(m) => setSheet({ measure: m })} />
       </div>
 
       <div className="card">
@@ -209,8 +212,12 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
         )}
       </div>
 
-      {sheet === 'test' && <RetestSheet today={today} hasBar={settings.hasBar} onClose={() => setSheet(null)} />}
-      {sheet === 'measure' && <MeasureSheet today={today} last={lastMeasure} onClose={() => setSheet(null)} />}
+      {sheet && typeof sheet === 'object' && 'test' in sheet && (
+        <TestSheet initial={sheet.test} today={today} hasBar={settings.hasBar} onClose={() => setSheet(null)} />
+      )}
+      {sheet && typeof sheet === 'object' && 'measure' in sheet && (
+        <MeasureSheet initial={sheet.measure} today={today} last={lastMeasure} onClose={() => setSheet(null)} />
+      )}
       {sheet === 'plan' && (
         <PlanSheet
           today={today}
@@ -219,12 +226,44 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
           onClose={() => setSheet(null)}
         />
       )}
-      {sheet && typeof sheet === 'object' && <EditWorkoutSheet initial={sheet.edit} onClose={() => setSheet(null)} />}
+      {sheet && typeof sheet === 'object' && 'edit' in sheet && <EditWorkoutSheet initial={sheet.edit} onClose={() => setSheet(null)} />}
     </div>
   );
 }
 
 const cm = (n: number) => String(n).replace('.', ',');
+
+/** Исправить или удалить старую запись: последние шесть дат. */
+function Fix<T extends { id?: number; date: string }>({ rows, onPick }: { rows: T[]; onPick: (r: T) => void }) {
+  const [open, setOpen] = useState(false);
+  if (!rows.length) return null;
+  if (!open)
+    return (
+      <button className="btn quiet" onClick={() => setOpen(true)}>
+        Исправить запись
+      </button>
+    );
+  return (
+    <div className="row wrap">
+      {rows.slice(-6).map((r) => (
+        <button className="btn outline chip num" key={r.id} onClick={() => onPick(r)}>
+          {formatShort(r.date)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** «Удалить» с возвратом: переспрашивать не нужно, запись можно вернуть. */
+function useRemove<T extends { id?: number }>(table: Table<T, number>, onClose: () => void) {
+  const toast = useToast();
+  return async (row: T) => {
+    if (row.id == null) return;
+    await table.delete(row.id);
+    toast({ text: 'Удалил', action: { label: 'Вернуть', run: () => void table.put(row) } });
+    onClose();
+  };
+}
 
 // ---------- До / после ----------
 function TestBars({ first, last }: { first: StrengthTest; last: StrengthTest }) {
@@ -276,57 +315,81 @@ function TestBars({ first, last }: { first: StrengthTest; last: StrengthTest }) 
   );
 }
 
-// ---------- Повторный тест ----------
-function RetestSheet({ today, hasBar, onClose }: { today: string; hasBar: boolean; onClose: () => void }) {
+// ---------- Тест силы: новый или правка старого ----------
+function TestSheet({ initial, today, hasBar, onClose }: { initial: StrengthTest | null; today: string; hasBar: boolean; onClose: () => void }) {
   const toast = useToast();
-  const [v, setV] = useState<TestValues>({ push: null, squat: null, plank: null, pullups: null });
-  const ok = v.push != null && v.squat != null && v.plank != null;
+  const lock = useLock();
+  const remove = useRemove(db.tests, onClose);
+  const [v, setV] = useState<TestValues>({
+    push: initial?.push ?? null,
+    squat: initial?.squat ?? null,
+    plank: initial?.plank ?? null,
+    pullups: initial?.pullups ?? null,
+  });
+  const bar = hasBar || initial?.pullups != null;
+
+  async function save() {
+    if (v.push == null || v.squat == null || v.plank == null) return;
+    const row = { push: v.push, squat: v.squat, plank: v.plank, pullups: bar ? v.pullups : null };
+    await db.tests.put(initial ? { ...initial, ...row } : { date: today, ...row });
+    toast({ text: initial ? 'Исправил' : 'Записал тест' });
+    onClose();
+  }
+
   return (
-    <Sheet title="Тест силы" onClose={onClose}>
-      <TestFields v={v} set={setV} hasBar={hasBar} />
-      <button
-        className="btn primary block"
-        disabled={!ok}
-        onClick={() => {
-          if (!ok) return;
-          void db.tests
-            .add({ date: today, push: Math.round(v.push!), squat: Math.round(v.squat!), plank: Math.round(v.plank!), pullups: hasBar && v.pullups != null ? Math.round(v.pullups) : null })
-            .then(() => {
-              toast({ text: 'Записал тест' });
-              onClose();
-            });
-        }}
-      >
+    <Sheet title={initial ? `Тест силы, ${formatShort(initial.date)}` : 'Тест силы'} onClose={onClose}>
+      <TestFields v={v} set={setV} hasBar={bar} />
+      <button className="btn primary block" disabled={v.push == null || v.squat == null || v.plank == null} onClick={() => void lock(save)}>
         Сохранить
       </button>
+      {initial && (
+        <button className="btn quiet" onClick={() => void lock(() => remove(initial))}>
+          Удалить тест
+        </button>
+      )}
     </Sheet>
   );
 }
 
 // ---------- Замеры ----------
-function MeasureSheet({ today, last, onClose }: { today: string; last?: Measure; onClose: () => void }) {
-  const [chest, setChest] = useState<number | null>(null);
-  const [arm, setArm] = useState<number | null>(null);
-  const ok = (chest != null && chest > 30 && chest < 200) || (arm != null && arm > 10 && arm < 80);
+function MeasureSheet({ initial, today, last, onClose }: { initial: Measure | null; today: string; last?: Measure; onClose: () => void }) {
+  const toast = useToast();
+  const lock = useLock();
+  const remove = useRemove(db.measures, onClose);
+  const [chest, setChest] = useState<number | null>(initial?.chest ?? null);
+  const [arm, setArm] = useState<number | null>(initial?.arm ?? null);
+  const badChest = chest != null && (chest < 40 || chest > 200);
+  const badArm = arm != null && (arm < 10 || arm > 80);
+  const ok = (chest != null || arm != null) && !badChest && !badArm;
+
+  async function save() {
+    await db.measures.put(initial ? { ...initial, chest, arm } : { date: today, chest, arm });
+    toast({ text: initial ? 'Исправил' : 'Записал замеры' });
+    onClose();
+  }
+
   return (
-    <Sheet title="Замеры" onClose={onClose}>
+    <Sheet title={initial ? `Замеры, ${formatShort(initial.date)}` : 'Замеры'} onClose={onClose}>
       <div className="stack">
         <p className="note">{MEASURE_HINT}</p>
         <div className="field">
           <label htmlFor="m-chest">Грудь, см</label>
-          <NumberInput id="m-chest" decimal value={chest} onChange={setChest} placeholder={last?.chest != null ? `в прошлый раз ${cm(last.chest)}` : 'по желанию'} />
+          <NumberInput id="m-chest" decimal max={999} value={chest} onChange={setChest} placeholder={!initial && last?.chest != null ? `в прошлый раз ${cm(last.chest)}` : 'по желанию'} />
+          {badChest && <span className="small" role="alert">Напиши от 40 до 200 см.</span>}
         </div>
         <div className="field">
           <label htmlFor="m-arm">Рука в напряжении, см</label>
-          <NumberInput id="m-arm" decimal value={arm} onChange={setArm} placeholder={last?.arm != null ? `в прошлый раз ${cm(last.arm)}` : 'по желанию'} />
+          <NumberInput id="m-arm" decimal max={999} value={arm} onChange={setArm} placeholder={!initial && last?.arm != null ? `в прошлый раз ${cm(last.arm)}` : 'по желанию'} />
+          {badArm && <span className="small" role="alert">Напиши от 10 до 80 см.</span>}
         </div>
-        <button
-          className="btn primary block"
-          disabled={!ok}
-          onClick={() => void db.measures.add({ date: today, chest: chest ?? null, arm: arm ?? null }).then(onClose)}
-        >
+        <button className="btn primary block" disabled={!ok} onClick={() => void lock(save)}>
           Сохранить
         </button>
+        {initial && (
+          <button className="btn quiet" onClick={() => void lock(() => remove(initial))}>
+            Удалить замер
+          </button>
+        )}
       </div>
     </Sheet>
   );
@@ -335,6 +398,7 @@ function MeasureSheet({ today, last, onClose }: { today: string; last?: Measure;
 // ---------- План от Claude ----------
 function PlanSheet(props: { today: string; hasBar: boolean; current: Record<HomeCode, { step: number; sets: number }>; onClose: () => void }) {
   const toast = useToast();
+  const lock = useLock();
   const [text, setText] = useState('');
   const [check, setCheck] = useState<PlanCheck | null>(null);
 
@@ -391,7 +455,7 @@ function PlanSheet(props: { today: string; hasBar: boolean; current: Record<Home
               <button className="btn grow" onClick={() => setCheck(null)}>
                 Отмена
               </button>
-              <button className="btn primary grow" onClick={() => void apply()}>
+              <button className="btn primary grow" onClick={() => void lock(apply)}>
                 Применить
               </button>
             </div>
@@ -405,6 +469,7 @@ function PlanSheet(props: { today: string; hasBar: boolean; current: Record<Home
 // ---------- Правка тренировки ----------
 function EditWorkoutSheet({ initial, onClose }: { initial: WorkoutLog; onClose: () => void }) {
   const toast = useToast();
+  const lock = useLock();
   const [w, setW] = useState<WorkoutLog>(() => structuredClone(initial));
   const [confirmDel, setConfirmDel] = useState(false);
 
@@ -453,6 +518,7 @@ function EditWorkoutSheet({ initial, onClose }: { initial: WorkoutLog; onClose: 
               {e.sets.map((s, k) => (
                 <div key={k} style={{ width: 72 }}>
                   <NumberInput
+                    max={999}
                     ariaLabel={`Подход ${k + 1}${isHold(e) ? ', секунды' : ', повторения'}`}
                     value={s.reps}
                     onChange={(v) => setEntry(i, { ...e, sets: e.sets.map((x, j) => (j === k ? { ...x, reps: v ?? 0 } : x)) })}
@@ -468,13 +534,38 @@ function EditWorkoutSheet({ initial, onClose }: { initial: WorkoutLog; onClose: 
                 − подход
               </button>
             </div>
+            {isGym(e.ex) && (
+              <div className="row">
+                <span className="label grow">Вес, кг</span>
+                <div style={{ width: 120 }}>
+                  <NumberInput
+                    decimal
+                    max={500}
+                    ariaLabel="Вес, кг"
+                    placeholder="—"
+                    value={e.sets.find((s) => s.kg != null)?.kg ?? null}
+                    onChange={(v) => setEntry(i, { ...e, sets: e.sets.map((x) => ({ ...x, kg: v ?? undefined })) })}
+                  />
+                </div>
+              </div>
+            )}
+            <Seg<Feel>
+              value={overallFeel(e.sets) ?? null}
+              label="Как было"
+              onChange={(f) => setEntry(i, { ...e, sets: e.sets.map((x) => ({ ...x, feel: f })) })}
+              options={[
+                { value: 'easy', label: 'Легко' },
+                { value: 'ok', label: 'Норм' },
+                { value: 'hard', label: 'Тяжело' },
+              ]}
+            />
           </div>
         ))}
         <div className="field">
           <label htmlFor="w-note">Заметка</label>
           <input id="w-note" className="input" value={w.note ?? ''} onChange={(ev) => setW({ ...w, note: ev.target.value })} />
         </div>
-        <button className="btn primary block" onClick={() => void save()}>
+        <button className="btn primary block" onClick={() => void lock(save)}>
           Сохранить
         </button>
         {confirmDel ? (
@@ -482,7 +573,7 @@ function EditWorkoutSheet({ initial, onClose }: { initial: WorkoutLog; onClose: 
             <button className="btn grow" onClick={() => setConfirmDel(false)}>
               Оставить
             </button>
-            <button className="btn grow outline" onClick={() => void remove()}>
+            <button className="btn grow outline" onClick={() => void lock(remove)}>
               Удалить
             </button>
           </div>

@@ -4,7 +4,7 @@ import { BONE, bendToward, onArc, straightBody, type Pose, type V } from './rig'
 
 export type WarmId = 'wMarch' | 'wArmCircles' | 'wSideBend' | 'wallPush';
 export type StretchId = 'sQuad' | 'sHam' | 'sChest' | 'sChild';
-export type AnimId = SchemeId | WarmId | StretchId;
+export type AnimId = SchemeId | WarmId | StretchId | 'stand';
 
 export type Prop =
   | { k: 'mat'; x0: number; x1: number }
@@ -321,6 +321,10 @@ const lateral: Anim = {
   frames: [lateralPose(false), lateralPose(true)],
 };
 
+/** Стойка без снарядов: вид спереди и сзади в карточке упражнения. */
+const standPose: Pose = { ...lateralPose(false), hand: [[16.5, 47.5], [-16.5, 47.5]], foot: [[8, ANK], [-8, ANK]] };
+const standing: Anim = { sec: 4, view: 'front', frames: [standPose, standPose] };
+
 function seatedPressPose(hand: V, upperK: number, spread: number): Pose {
   return { spread, hip: [-8, 30], spine: 92, hand: both(hand, -1, 0), foot: both([16, ANK], -2.5), elbow: [-1, -1], upperK };
 }
@@ -491,6 +495,7 @@ export const ANIMS: Record<AnimId, Anim> = {
   sHam,
   sChest,
   sChild,
+  stand: standing,
 };
 
 export const ALL_ANIMS = Object.keys(ANIMS) as AnimId[];

@@ -213,6 +213,7 @@ function buildProp(p: Prop, m: Mats, g: Group, dyn: ((b: Body3) => void)[], fron
     case 'db': {
       const hand = p.hand;
       const db = new Group();
+      db.userData.held = true;
       db.add(zRod(0, 0, 4.6, 0.9, m.iron2));
       const hex = new CylinderGeometry(3.4, 3.4, 2.6, 6);
       for (const z of [-4.6, 4.6]) {
@@ -232,6 +233,7 @@ function buildProp(p: Prop, m: Mats, g: Group, dyn: ((b: Body3) => void)[], fron
       const both = p.hand === 'both';
       const i = both ? 0 : (p.hand as 0 | 1);
       const pack = new Group();
+      pack.userData.held = true;
       pack.add(rbox(13.6, 16, 8, m.pack, 3));
       pack.add(put(rbox(9.2, 6, 2.4, m.pack2, 1), 0, -3.2, 4.2));
       pack.add(put(rbox(5, 2.4, 2, m.pack2, 0.9), 0, 8.6));
@@ -260,25 +262,47 @@ interface Info {
   yaw: number;
 }
 
+/** Суставы с радиусом — всё, что занимает тело. */
+const jointsOf = (b: Body3): [P3, number][] => [
+  [b.head, 8.5],
+  [b.hip, 9],
+  [b.neck, 7],
+  ...[0, 1].flatMap((i): [P3, number][] => [
+    [b.sh[i], 5],
+    [b.el[i], 4],
+    [b.wr[i], 5.5],
+    [b.kn[i], 5.5],
+    [b.an[i], 5],
+  ]),
+];
+
+/** Миниатюра: самая узнаваемая поза. У отжиманий — верхняя, иначе видно только лежащего человека. */
+const THUMB_PHASE: Partial<Record<AnimId, number>> = { pushIncline: 0, pushKnee: 0, pushFull: 0, pushDecline: 0, pike: 0, pikeHigh: 0, lungeBack: 0.5 };
+const thumbs = new Map<AnimId, [Vector3, number][]>();
+/** Кадр миниатюры: только тело и то, что в руках, без пустого места вокруг. */
+function thumbPts(id: AnimId, b: Body3, built: Built): [Vector3, number][] {
+  let pts = thumbs.get(id);
+  if (!pts) {
+    pts = jointsOf(b).map(([p, r]): [Vector3, number] => [V3(p), r]);
+    const box = new Box3();
+    built.group.updateMatrixWorld(true);
+    for (const c of built.group.children) {
+      if (!c.userData.held) continue;
+      box.setFromObject(c);
+      for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) pts.push([new Vector3(x, y, z), 0]);
+    }
+    thumbs.set(id, pts);
+  }
+  return pts;
+}
+
 function frameInfo(id: AnimId, built: Built): Omit<Info, 'built'> {
   const box = new Box3();
   const s = new Vector3();
   const frame: [Vector3, number][] = [];
   for (let k = 0; k < SAMPLES; k++) {
     const b = bodyAt(id, k / SAMPLES);
-    const pts: [P3, number][] = [
-      [b.head, 8.5],
-      [b.hip, 9],
-      [b.neck, 7],
-      ...[0, 1].flatMap((i): [P3, number][] => [
-        [b.sh[i], 5],
-        [b.el[i], 4],
-        [b.wr[i], 5.5],
-        [b.kn[i], 5.5],
-        [b.an[i], 5],
-      ]),
-    ];
-    for (const [p, r] of pts) {
+    for (const [p, r] of jointsOf(b)) {
       box.expandByPoint(s.set(p[0] - r, p[1] - r, p[2] - r));
       box.expandByPoint(s.set(p[0] + r, p[1] + r, p[2] + r));
       frame.push([new Vector3(p[0], p[1], p[2]), r]);
@@ -308,7 +332,7 @@ function frameInfo(id: AnimId, built: Built): Omit<Info, 'built'> {
     center: box.getCenter(new Vector3()),
     pts: frame,
     radius: size.length() / 2,
-    el: size.y < 55 ? 0.3 : 0.15,
+    el: size.y < 55 ? 0.3 : id === 'stand' ? 0.04 : 0.15,
     yaw: cfgOf(id).yaw,
   };
 }
@@ -318,7 +342,10 @@ interface View {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   id: AnimId;
+  /** Чьи мышцы красные: обычно самого движения */
+  hot: AnimId;
   animate: boolean;
+  thumb: boolean;
   yaw: number;
   t0: number;
   visible: boolean;
@@ -523,15 +550,16 @@ function aim(info: Info, yaw: number, aspect: number) {
 
 function draw(v: View, now: number) {
   const anim = ANIMS[v.id];
-  const phase = v.animate ? (((now - v.t0) / 1000) % anim.sec) / anim.sec : anim.mode === 'loop' ? 0 : 0.5;
+  const peak = anim.mode === 'loop' ? 0 : 0.5;
+  const phase = v.animate ? (((now - v.t0) / 1000) % anim.sec) / anim.sec : v.thumb ? (THUMB_PHASE[v.id] ?? peak) : peak;
   const info = infoOf(v.id);
   applyTheme();
   const b = bodyAt(v.id, phase);
   rig.pose(b, v.id);
-  setHot(v.id);
+  setHot(v.hot);
   for (const f of info.built.dyn) f(b);
   show(v.id, info);
-  aim(info, v.yaw, v.w / v.h);
+  aim(v.thumb ? { ...info, pts: thumbPts(v.id, b, info.built) } : info, v.yaw, v.w / v.h);
   if (v.w > rw || v.h > rh) {
     rw = Math.max(rw, v.w);
     rh = Math.max(rh, v.h);
@@ -635,8 +663,13 @@ if (import.meta.env.DEV) {
 
 export interface MountOpts {
   id: AnimId;
+  /** Показать мышцы другого упражнения и с нужной стороны (вид спереди и сзади) */
+  hot?: AnimId;
+  yaw?: number;
   /** Двигаться по кругу; иначе пиковая поза */
   animate: boolean;
+  /** Миниатюра в списке: крупно, без окружения */
+  thumb?: boolean;
   /** Можно повернуть пальцем */
   interactive: boolean;
   onFail: () => void;
@@ -648,7 +681,7 @@ export function mount(canvas: HTMLCanvasElement, o: MountOpts): { dispose(): voi
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   const info = infoOf(o.id);
-  const v: View = { canvas, ctx, id: o.id, animate: o.animate, yaw: info.yaw, t0: performance.now(), visible: true, w: 0, h: 0, dirty: true, resize: () => size(), onFail: o.onFail };
+  const v: View = { canvas, ctx, id: o.id, hot: o.hot ?? o.id, animate: o.animate, thumb: !!o.thumb, yaw: o.yaw ?? info.yaw, t0: performance.now(), visible: true, w: 0, h: 0, dirty: true, resize: () => size(), onFail: o.onFail };
   views.add(v);
 
   const size = () => {

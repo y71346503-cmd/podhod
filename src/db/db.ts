@@ -29,6 +29,9 @@ export interface Settings {
 export interface ActiveSession {
   date: YMD;
   startedAt: number;
+  /** Последнее действие и сколько длится тренировка без долгих пауз */
+  touchedAt?: number;
+  activeMs?: number;
   version: Version;
   plan: DayPlan;
   /** -1 — разминка, дальше индекс упражнения */
@@ -42,8 +45,11 @@ export interface ActiveSession {
   restEnd?: number;
   /** Сколько длится текущий отдых — для круга */
   restTotal?: number;
-  /** Начало удержания; первые 3 секунды — отсчёт */
+  /** Начало удержания; первые секунды — отсчёт */
   holdStart?: number;
+  /** Боковая планка: какой бок сейчас и сколько продержался на первом */
+  side?: 1 | 2;
+  firstSide?: number;
   /** Тренировка закончена и сохранена */
   endedAt?: number;
   coolDone?: boolean;

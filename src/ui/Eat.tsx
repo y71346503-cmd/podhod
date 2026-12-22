@@ -157,6 +157,7 @@ function SuggestionRow({ o, onAte }: { o: Suggestion; onAte: () => void }) {
         <div className="title">{o.name}</div>
         <div className="small num">
           ≈{o.protein} г · {o.where}
+          {o.until ? ` до ${o.until}` : ''}
           {o.price ? ` · ${price(o.price)}` : ''}
         </div>
       </div>
@@ -183,7 +184,7 @@ function OwnSheet({ onClose, onAdd }: { onClose: () => void; onAdd: (o: { name: 
       <div className="stack">
         <div className="field">
           <label htmlFor="own-g">Белок, граммов</label>
-          <NumberInput id="own-g" big value={protein} onChange={setProtein} placeholder="0" />
+          <NumberInput id="own-g" big max={300} value={protein} onChange={setProtein} placeholder="0" />
         </div>
         <div className="field">
           <label htmlFor="own-n">Что это (можно не писать)</label>

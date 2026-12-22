@@ -5,18 +5,24 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { db, setActive, updateSettings, type ActiveSession } from '../db/db';
 import type { YMD } from '../logic/dates';
 import { exArea, exName, exScheme, GYM, isGym, isHome, stepDef, type ExId } from '../logic/exercises';
+import { activeMinutes, touch } from '../logic/session';
 import { REPS_MAX, REPS_MIN, REST_SEC, type DayPlan, type Feel, type WorkoutLog } from '../logic/program';
 import { plural, REPS, SECS_ACC, SETS, sayTarget, summarize } from '../logic/summary';
 import { COOL_MOVES, movesMinutes, WARM_MOVES } from '../logic/technique';
 import { elapsedSec, extend, formatClock, remainingMs } from '../logic/timer';
 import { Athlete } from './Athlete';
-import { beep, keepAwake, letSleep, setVoice, speak, unlockAudio, unlockVoice, useNow } from './device';
+import { beep, keepAwake, letSleep, setVoice, speak, unlockAudio, unlockVoice, useNow, wakeSound } from './device';
 import { ExerciseSheet } from './ExerciseSheet';
-import { Icon, NumberInput, Sheet, Stepper } from './kit';
+import { Icon, NumberInput, Sheet, Stepper, useLock } from './kit';
 
 export const PAIN_TEXT = 'Острая боль, головокружение или боль в груди: остановись и скажи взрослому или врачу.';
 const EXERCISES: [string, string, string] = ['упражнение', 'упражнения', 'упражнений'];
 const COUNTDOWN_MS = 3000;
+/** Сколько даём, чтобы перевернуться на другой бок */
+const TURN_MS = 8000;
+/** Нажатия сразу после смены экрана — случайные: палец ещё на старой кнопке */
+const TAP_GUARD_MS = 350;
+const screenOf = (s: ActiveSession) => [s.phase, s.idx, s.setNo, s.moveIdx, s.side].join();
 
 /** Вызывается прямо из нажатия «Начать»: разблокирует звук и голос и не даёт экрану гаснуть. */
 export function startSession(plan: DayPlan, date: YMD) {
@@ -28,6 +34,8 @@ export function startSession(plan: DayPlan, date: YMD) {
   const s: ActiveSession = {
     date,
     startedAt: now,
+    touchedAt: now,
+    activeMs: 0,
     version: plan.version,
     plan,
     idx: plan.warmup ? -1 : 0,
@@ -50,7 +58,7 @@ function workoutLog(s: ActiveSession, endedAt: number): WorkoutLog | null {
     version: s.version,
     entries,
     source: 'app',
-    min: Math.max(1, Math.round((endedAt - s.startedAt) / 60_000)),
+    min: activeMinutes(touch(s, endedAt)),
   };
   if (s.plan.gym) w.gym = s.plan.gym;
   return w;
@@ -63,7 +71,8 @@ export async function finishSession(s: ActiveSession): Promise<boolean> {
     await setActive(null);
     return true;
   }
-  const w = workoutLog(s, Date.now());
+  // Забытую тренировку записываем временем последнего действия, а не временем закрытия.
+  const w = workoutLog(s, s.touchedAt ?? Date.now());
   if (w) {
     await db.transaction('rw', db.workouts, db.meta, async () => {
       await db.workouts.add(w);
@@ -85,12 +94,12 @@ function cuesOf(ex: ExId, step: number): string[] {
   return isGym(ex) ? GYM[ex].cues : stepDef(ex, step).cues;
 }
 
-function Ring({ frac, size, children }: { frac: number; size: number; children: ReactNode }) {
+function Ring({ frac, size, children }: { frac: number; size?: number; children: ReactNode }) {
   const r = 46;
   const c = 2 * Math.PI * r;
   const f = Math.min(1, Math.max(0, frac));
   return (
-    <div className="ring" style={{ width: size, height: size }}>
+    <div className={`ring${size ? '' : ' far'}`} style={size ? { width: size, height: size } : undefined}>
       <svg viewBox="0 0 100 100" aria-hidden="true">
         <circle className="ring-bg" cx={50} cy={50} r={r} />
         <circle className="ring-fg" cx={50} cy={50} r={r} strokeDasharray={c} strokeDashoffset={c * (1 - f)} transform="rotate(-90 50 50)" />
@@ -108,6 +117,8 @@ export function Workout({ session }: { session: ActiveSession }) {
   const now = useNow(250);
   const beeped = useRef<number | null>(null);
   const spoken = useRef(new Set<string>());
+  const guard = useRef(0);
+  const lock = useLock();
   const settings = useLiveQuery(() => db.settings.get('me'));
   const history = useLiveQuery(() => db.workouts.toArray(), []);
   const voiceOn = settings?.voice !== false;
@@ -117,7 +128,9 @@ export function Workout({ session }: { session: ActiveSession }) {
   }, []);
   useEffect(() => setVoice(voiceOn), [voiceOn]);
 
-  const save = (next: ActiveSession) => {
+  const save = (changed: ActiveSession) => {
+    const next = touch(changed, Date.now());
+    if (screenOf(next) !== screenOf(s)) guard.current = Date.now() + TAP_GUARD_MS;
     setS(next);
     void setActive(next);
   };
@@ -133,7 +146,11 @@ export function Workout({ session }: { session: ActiveSession }) {
   const countdown = s.phase === 'hold' && s.holdStart && now < s.holdStart ? Math.ceil((s.holdStart - now) / 1000) : 0;
   const held = s.phase === 'hold' && s.holdStart ? elapsedSec(s.holdStart, now) : 0;
   const holdReached = s.phase === 'hold' && !!item && !countdown && held >= item.target;
-  const signal = restLeft === 0 || holdReached;
+  // Боковая планка: сначала один бок, потом сам начинается другой.
+  const perSide = !!item && isHome(item.ex) && !!stepDef(item.ex, item.step).perSide;
+  const side = s.side ?? 1;
+  const turning = s.phase === 'hold' && side === 2 && countdown > 0;
+  const signal = restLeft === 0 || holdReached || turning;
 
   useEffect(() => {
     const key = restLeft === 0 ? s.restEnd : moveLeft === 0 ? s.warmEnd : holdReached ? s.holdStart : null;
@@ -159,10 +176,12 @@ export function Workout({ session }: { session: ActiveSession }) {
     if (move) {
       once(`mv-${s.phase}-${s.moveIdx ?? 0}`, `${move.name}. ${move.sec ? `${move.sec} ${plural(move.sec, SECS_ACC)}` : `${move.reps} раз`}.`);
     } else if (s.phase === 'set' && item) {
-      once(`set-${s.idx}-${s.setNo}`, sayTarget(exName(item.ex, item.step), item.target, item.hold, item.sets, s.setNo));
+      once(`set-${s.idx}-${s.setNo}`, sayTarget(exName(item.ex, item.step), item.target, item.hold, item.sets, s.setNo, perSide));
     } else if (s.phase === 'hold' && item && s.holdStart) {
-      if (countdown) once(`ready-${s.holdStart}`, 'Приготовься. Три. Два. Один.');
-      else if (holdReached) once(`time-${s.holdStart}`, 'Время! Можно опускаться.');
+      if (countdown && side === 1) once(`ready-${s.holdStart}`, 'Приготовься. Три. Два. Один.');
+      else if (countdown > 3) once(`turn-${s.holdStart}`, 'Время! Теперь другой бок.');
+      else if (countdown) once(`ready-${s.holdStart}`, 'Три. Два. Один.');
+      else if (holdReached) once(`time-${s.holdStart}`, perSide && side === 1 ? 'Время! Теперь другой бок.' : 'Время! Можно опускаться.');
       else if (item.target >= 20 && held >= Math.floor(item.target / 2)) once(`half-${s.holdStart}`, 'Половина.');
       else once(`go-${s.holdStart}`, 'Старт!');
     } else if (s.phase === 'rest' && item && restLeft != null) {
@@ -172,10 +191,25 @@ export function Workout({ session }: { session: ActiveSession }) {
     } else if (s.phase === 'done' && s.endedAt) {
       once(`done-${s.endedAt}`, s.coolDone ? 'Заминка готова. До следующей тренировки!' : 'Тренировка готова. Отличная работа!');
     }
-  }, [s.phase, s.idx, s.setNo, s.moveIdx, s.holdStart, s.restEnd, s.endedAt, s.coolDone, move, item, countdown, holdReached, held, restLeft]);
+  }, [s.phase, s.idx, s.setNo, s.moveIdx, s.holdStart, s.restEnd, s.endedAt, s.coolDone, move, item, countdown, holdReached, held, restLeft, side, perSide]);
+
+  function otherSide() {
+    save({ ...s, side: 2, firstSide: held, holdStart: Date.now() + TURN_MS });
+  }
+  useEffect(() => {
+    if (holdReached && perSide && side === 1) otherSide();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [holdReached]);
+
+  function stopHold() {
+    if (countdown && side === 1) return goSet(); // передумал ещё до старта
+    if (perSide && side === 1) return otherSide();
+    const reps = side === 2 ? Math.min(s.firstSide ?? held, held || Infinity) : held;
+    save({ ...s, phase: 'log', draftReps: reps, holdStart: undefined, side: undefined, firstSide: undefined });
+  }
 
   function goSet(base: ActiveSession = s) {
-    save({ ...base, phase: 'set', moveIdx: undefined, warmEnd: undefined, restEnd: undefined, holdStart: undefined });
+    save({ ...base, phase: 'set', moveIdx: undefined, warmEnd: undefined, restEnd: undefined, holdStart: undefined, side: undefined, firstSide: undefined });
   }
 
   function nextMove(base: ActiveSession = s) {
@@ -194,6 +228,7 @@ export function Workout({ session }: { session: ActiveSession }) {
   /** Конец: сохранить и показать итоги. Пустую — просто закрыть. */
   async function complete(base: ActiveSession) {
     const endedAt = Date.now();
+    base = touch(base, endedAt);
     const w = workoutLog(base, endedAt);
     if (!w) {
       await finishSession(base);
@@ -204,6 +239,7 @@ export function Workout({ session }: { session: ActiveSession }) {
       await db.workouts.add(w);
       await setActive(next);
     });
+    guard.current = Date.now() + TAP_GUARD_MS;
     setS(next);
     setConfirmExit(false);
   }
@@ -214,7 +250,7 @@ export function Workout({ session }: { session: ActiveSession }) {
 
   function nextExercise(base: ActiveSession, withRest: boolean) {
     const idx = base.idx + 1;
-    if (idx >= items.length) return void complete(base);
+    if (idx >= items.length) return void lock(() => complete(base));
     if (withRest) startRest(base, { idx, setNo: 0 });
     else save({ ...base, idx, setNo: 0, phase: 'set', restEnd: undefined, holdStart: undefined });
   }
@@ -346,15 +382,13 @@ export function Workout({ session }: { session: ActiveSession }) {
         )}
         <button className="card next-card plain" onClick={() => setInfo({ ex: item.ex, step: item.step })}>
           <span className="small">Дальше</span>
-          <span className="row" style={{ gap: 12, alignItems: 'center' }}>
-            <Athlete id={exScheme(item.ex, item.step)} className="next-anim" label={exName(item.ex, item.step)} />
-            <span className="stack" style={{ gap: 2, textAlign: 'left' }}>
-              <strong>{exName(item.ex, item.step)}</strong>
-              <span className="small num">
-                {newEx
-                  ? `${item.sets} ${plural(item.sets, SETS)} × ${item.target}${item.hold ? ' с' : ''}`
-                  : `Подход ${s.setNo + 1} из ${item.sets} · ${item.target}${item.hold ? ' с' : ` ${plural(item.target, REPS)}`}`}
-              </span>
+          <Athlete id={exScheme(item.ex, item.step)} className="next-anim" label={exName(item.ex, item.step)} />
+          <span className="stack" style={{ gap: 2, textAlign: 'left' }}>
+            <strong>{exName(item.ex, item.step)}</strong>
+            <span className="small num">
+              {newEx
+                ? `${item.sets} ${plural(item.sets, SETS)} × ${item.target}${item.hold ? ' с' : ''}`
+                : `Подход ${s.setNo + 1} из ${item.sets} · ${item.target}${item.hold ? ' с' : ` ${plural(item.target, REPS)}`}`}
             </span>
           </span>
         </button>
@@ -370,26 +404,19 @@ export function Workout({ session }: { session: ActiveSession }) {
     body = (
       <>
         <h1 className="ex-title center" style={{ fontSize: 24 }}>{name}</h1>
-        <Athlete id={exScheme(item.ex, item.step)} className="compact" label={name} />
+        <Athlete id={exScheme(item.ex, item.step)} className="hold-anim" label={name} />
         <div className="center-row">
-          <Ring frac={countdown ? (COUNTDOWN_MS / 1000 - countdown + 1) / (COUNTDOWN_MS / 1000) : held / item.target} size={180}>
-            {countdown ? (
-              <>
-                <span className="ring-num big num">{countdown}</span>
-                <span className="small">приготовься</span>
-              </>
-            ) : (
-              <>
-                <span className="ring-num big num">{held}</span>
-                <span className="small num">из {item.target} секунд</span>
-              </>
-            )}
+          <Ring frac={countdown ? 1 - countdown / ((turning ? TURN_MS : COUNTDOWN_MS) / 1000) : held / item.target}>
+            <span className={`ring-num num${!countdown && held > 99 ? ' long' : ''}`}>{countdown || held}</span>
+            <span className="ring-sub num">{countdown ? 'приготовься' : `из ${item.target} секунд`}</span>
           </Ring>
         </div>
-        <p className="center" style={{ fontWeight: 650, fontSize: 19, minHeight: 27 }}>{holdReached ? 'Есть! Можно опускаться' : ''}</p>
+        <p className="hold-line" aria-live="polite">
+          {turning ? 'Перевернись на другой бок' : holdReached ? 'Есть! Можно опускаться' : perSide ? `Бок ${side} из 2` : ''}
+        </p>
         <div className="bottom-actions">
-          <button className="btn primary big block" onClick={() => save({ ...s, phase: 'log', draftReps: held, holdStart: undefined })}>
-            Стоп
+          <button className={`btn big block${countdown && side === 1 ? '' : ' primary'}`} onClick={stopHold}>
+            {countdown && side === 1 ? 'Отмена' : perSide && side === 1 ? 'Другой бок' : 'Стоп'}
           </button>
         </div>
       </>
@@ -402,26 +429,28 @@ export function Workout({ session }: { session: ActiveSession }) {
         <p className="sub">
           {exName(item.ex, item.step)} · подход {s.setNo + 1} из {item.sets}
         </p>
-        <Stepper
-          value={reps}
-          onChange={(v) => save({ ...s, draftReps: v })}
-          step={item.hold ? 5 : 1}
-          max={item.hold ? 600 : 100}
-          unit={item.hold ? 'секунд' : 'повторов'}
-          label="Повторы"
-        />
-        {isGym(item.ex) && (
-          <div className="field">
-            <span className="label">Вес, кг</span>
-            {s.draftKg != null ? (
-              <Stepper compact value={s.draftKg} step={0.5} max={300} onChange={(v) => save({ ...s, draftKg: v })} label="Вес" />
-            ) : (
-              <NumberInput decimal value={null} onChange={(v) => v != null && save({ ...s, draftKg: v })} placeholder="сколько кг" ariaLabel="Вес, кг" />
-            )}
-          </div>
-        )}
-        <p className="label" style={{ marginTop: 8 }}>Как было?</p>
-        <div className="stack">
+        <div className="log-mid">
+          <Stepper
+            value={reps}
+            onChange={(v) => save({ ...s, draftReps: v })}
+            step={item.hold ? 5 : 1}
+            max={item.hold ? 600 : 100}
+            unit={item.hold ? 'секунд' : 'повторов'}
+            label="Повторы"
+          />
+          {isGym(item.ex) && (
+            <div className="field">
+              <span className="label">Вес, кг</span>
+              {s.draftKg != null ? (
+                <Stepper compact value={s.draftKg} step={0.5} max={300} onChange={(v) => save({ ...s, draftKg: v })} label="Вес" />
+              ) : (
+                <NumberInput decimal value={null} onChange={(v) => v != null && save({ ...s, draftKg: v })} placeholder="сколько кг" ariaLabel="Вес, кг" />
+              )}
+            </div>
+          )}
+        </div>
+        <div className="bottom-actions">
+          <p className="label">Как было?</p>
           {FEELS.map((f) => (
             <button key={f.v} className="btn block" style={{ minHeight: 60, fontSize: 19 }} onClick={() => logSet(f.v)}>
               {f.label}
@@ -431,7 +460,7 @@ export function Workout({ session }: { session: ActiveSession }) {
       </>
     );
   } else if (s.phase === 'done' && s.endedAt) {
-    const sum = summarize(s.entries, s.startedAt, s.endedAt, history ?? []);
+    const sum = summarize(s.entries, s.startedAt, activeMinutes(s), history ?? []);
     body = (
       <>
         <div className="done-head">
@@ -474,7 +503,7 @@ export function Workout({ session }: { session: ActiveSession }) {
           ))}
         </div>
         <div className="bottom-actions">
-          <button className="btn primary big block" onClick={() => void close()}>Готово</button>
+          <button className="btn primary big block" onClick={() => void lock(close)}>Готово</button>
           {!s.coolDone && (
             <button
               className="btn block"
@@ -555,7 +584,16 @@ export function Workout({ session }: { session: ActiveSession }) {
   }
 
   return (
-    <div className={`workout${signal ? ' signal' : ''}`}>
+    <div
+      className={`workout${signal ? ' signal' : ''}`}
+      onClickCapture={(e) => {
+        wakeSound();
+        if (Date.now() < guard.current) {
+          e.stopPropagation();
+          e.preventDefault();
+        }
+      }}
+    >
       <div className="workout-inner">
         {header}
         {body}
@@ -566,7 +604,7 @@ export function Workout({ session }: { session: ActiveSession }) {
       {confirmExit && (
         <Sheet title="Закончить тренировку?" onClose={() => setConfirmExit(false)}>
           <p>{logged ? 'Сделанное сохранится, день засчитается.' : 'Пока ничего не записано — тренировка не сохранится.'}</p>
-          <button className="btn block" onClick={() => void (logged ? complete(s) : close())}>
+          <button className="btn block" onClick={() => void lock(() => (logged ? complete(s) : close()))}>
             {logged ? 'Закончить и сохранить' : 'Выйти'}
           </button>
           <button className="btn primary block" onClick={() => setConfirmExit(false)}>Продолжить</button>
@@ -579,7 +617,7 @@ export function Workout({ session }: { session: ActiveSession }) {
           <p className="sub">
             Уберу «{exName(painFor, item?.step)}» сегодня и на 7 дней. Если боль не проходит — покажись врачу.
           </p>
-          <button className="btn block" onClick={() => void confirmPain(painFor)}>Убрать на 7 дней</button>
+          <button className="btn block" onClick={() => void lock(() => confirmPain(painFor))}>Убрать на 7 дней</button>
           <button className="btn quiet block" onClick={() => setPainFor(null)}>Отмена</button>
         </Sheet>
       )}

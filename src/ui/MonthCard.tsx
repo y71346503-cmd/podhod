@@ -7,6 +7,12 @@ import { Icon } from './kit';
 
 const WD = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
 
+/** Для экранного диктора: «Тренировки: 21, 23.» */
+function daysText(title: string, days: Set<YMD>, prefix: string): string {
+  const xs = [...days].filter((d) => d.startsWith(prefix)).sort().map((d) => Number(d.slice(8)));
+  return xs.length ? `${title}: ${xs.join(', ')}.` : '';
+}
+
 export function MonthCard({ workouts, walks, today }: { workouts: WorkoutLog[]; walks: Walk[]; today: YMD }) {
   const [ym, setYm] = useState<[number, number]>(() => [Number(today.slice(0, 4)), Number(today.slice(5, 7))]);
   const [y, m] = ym;
@@ -30,7 +36,10 @@ export function MonthCard({ workouts, walks, today }: { workouts: WorkoutLog[]; 
           <Icon name="next" />
         </button>
       </div>
-      <div className="month" role="grid" aria-label="Дни с тренировками">
+      <p className="sr-only">
+        {daysText('Тренировки', trained, prefix)} {daysText('Прогулки', walked, prefix)}
+      </p>
+      <div className="month" aria-hidden="true">
         {WD.map((d) => (
           <span key={d} className="month-wd">{d}</span>
         ))}
@@ -39,7 +48,6 @@ export function MonthCard({ workouts, walks, today }: { workouts: WorkoutLog[]; 
             <span
               key={d}
               className={`month-day num${trained.has(d) ? ' on' : ''}${d === today ? ' today' : ''}`}
-              aria-label={`${Number(d.slice(8))}${trained.has(d) ? ', тренировка' : ''}${walked.has(d) ? ', прогулка' : ''}`}
             >
               {Number(d.slice(8))}
               {walked.has(d) && <i className="walk-dot" />}

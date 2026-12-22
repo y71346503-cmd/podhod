@@ -2,10 +2,10 @@
 import { useState } from 'react';
 import { db } from '../db/db';
 import type { YMD } from '../logic/dates';
-import { GYM, HOME, HOME_CODES, isHome, type ExId } from '../logic/exercises';
+import { GYM, HOME, HOME_CODES, isGym, isHome, type ExId, type HomeCode } from '../logic/exercises';
 import { overallFeel, parseWorkoutText, type ParsedEntry } from '../logic/parse';
-import type { Feel, ProgramState, Version } from '../logic/program';
-import { Icon, NumberInput, Seg, Sheet, useToast } from './kit';
+import type { Feel, Version } from '../logic/program';
+import { Icon, NumberInput, Seg, Sheet, useLock, useToast } from './kit';
 
 const EX_OPTIONS: { value: ExId; label: string }[] = [
   ...HOME_CODES.map((c) => ({ value: c as ExId, label: HOME[c].area })),
@@ -23,8 +23,9 @@ function guessVersion(entries: ParsedEntry[]): Version {
   return n >= 4 ? 'full' : n === 3 ? 'short' : 'min';
 }
 
-export function TextLog({ today, state, onClose }: { today: YMD; state: ProgramState; onClose: () => void }) {
+export function TextLog({ today, steps, onClose }: { today: YMD; steps: Record<HomeCode, number>; onClose: () => void }) {
   const toast = useToast();
+  const lock = useLock();
   const [text, setText] = useState('');
   const [entries, setEntries] = useState<ParsedEntry[] | null>(null);
   const [note, setNote] = useState('');
@@ -39,17 +40,20 @@ export function TextLog({ today, state, onClose }: { today: YMD; state: ProgramS
 
   const upd = (i: number, e: ParsedEntry) => setEntries((cur) => cur?.map((x, j) => (j === i ? e : x)) ?? null);
 
+  // Пустые подходы не записываем; вес — только у упражнений зала.
+  const ready = (entries ?? [])
+    .map((e) => ({ ...e, sets: e.sets.filter((s) => s.reps > 0).map(({ kg, ...s }) => (isGym(e.ex) && kg ? { ...s, kg } : s)) }))
+    .filter((e) => e.sets.length);
+
   async function save() {
-    if (!entries?.length) return;
+    if (!ready.length) return;
     await db.workouts.add({
       date: today,
       ts: Date.now(),
       version,
       source: 'text',
       note: note.trim() || undefined,
-      entries: entries
-        .filter((e) => e.sets.length)
-        .map((e) => ({ ex: e.ex, sets: e.sets, ...(isHome(e.ex) ? { step: state[e.ex]?.step ?? 1 } : {}) })),
+      entries: ready.map((e) => ({ ex: e.ex, sets: e.sets, ...(isHome(e.ex) ? { step: steps[e.ex] } : {}) })),
     });
     toast({ text: 'Записал. День засчитан.' });
     onClose();
@@ -93,19 +97,35 @@ export function TextLog({ today, state, onClose }: { today: YMD; state: ProgramS
                 {e.sets.map((s, k) => (
                   <div key={k} style={{ width: 86 }}>
                     <NumberInput
+                      max={999}
                       value={s.reps}
                       ariaLabel={`Подход ${k + 1}`}
                       onChange={(v) => upd(i, { ...e, sets: e.sets.map((x, m) => (m === k ? { ...x, reps: v ?? 0 } : x)) })}
                     />
                   </div>
                 ))}
-                <button className="btn" style={{ minHeight: 52 }} onClick={() => upd(i, { ...e, sets: [...e.sets, { reps: e.sets.at(-1)?.reps ?? 10 }] })}>
+                <button className="btn" style={{ minHeight: 52 }} onClick={() => upd(i, { ...e, sets: [...e.sets, { ...(e.sets.at(-1) ?? { reps: 10 }) }] })}>
                   + подход
                 </button>
                 {e.sets.length > 1 && (
                   <button className="btn quiet" onClick={() => upd(i, { ...e, sets: e.sets.slice(0, -1) })}>− подход</button>
                 )}
               </div>
+              {isGym(e.ex) && (
+                <div className="row">
+                  <span className="label grow">Вес, кг</span>
+                  <div style={{ width: 120 }}>
+                    <NumberInput
+                      decimal
+                      max={500}
+                      value={e.sets.find((s) => s.kg != null)?.kg ?? null}
+                      ariaLabel="Вес, кг"
+                      placeholder="—"
+                      onChange={(v) => upd(i, { ...e, sets: e.sets.map((x) => ({ ...x, kg: v ?? undefined })) })}
+                    />
+                  </div>
+                </div>
+              )}
               <Seg
                 value={overallFeel(e.sets) ?? null}
                 label="Ощущение"
@@ -131,7 +151,7 @@ export function TextLog({ today, state, onClose }: { today: YMD; state: ProgramS
                   { value: 'min', label: 'Минимум' },
                 ]}
               />
-              <button className="btn primary block" onClick={save}>Сохранить</button>
+              <button className="btn primary block" disabled={!ready.length} onClick={() => void lock(save)}>Сохранить</button>
             </>
           )}
         </div>

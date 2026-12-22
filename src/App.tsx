@@ -6,6 +6,7 @@ import { Progress } from './ui/Progress';
 import { SettingsSheet } from './ui/SettingsSheet';
 import { Today } from './ui/Today';
 import { finishSession, Workout } from './ui/Workout';
+import { isStale } from './logic/session';
 import { useAppData } from './ui/data';
 import { useYerevan } from './ui/device';
 
@@ -22,10 +23,12 @@ export function App() {
   const [tab, setTab] = useState<Tab>('today');
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Тренировку, начатую в другой день, сохраняем тем днём и закрываем.
+  // Забытую со вчера тренировку сохраняем тем днём и закрываем. Ту, что идёт через полночь, не трогаем.
+  const active = data?.active ?? null;
+  const stale = !!active && isStale(active, now.ymd, Date.now());
   useEffect(() => {
-    if (data?.active && data.active.date !== now.ymd) void finishSession(data.active);
-  }, [data?.active, now.ymd]);
+    if (active && stale) void finishSession(active);
+  }, [active, stale]);
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -38,23 +41,25 @@ export function App() {
 
   return (
     <>
-      <main>
-        {tab === 'today' && <Today data={data} settings={settings} now={now} onSettings={openSettings} />}
-        {tab === 'eat' && <Eat data={data} settings={settings} now={now} onSettings={openSettings} />}
-        {tab === 'progress' && <Progress data={data} settings={settings} now={now} onSettings={openSettings} />}
-      </main>
-      <div className="tabbar">
-        <nav aria-label="Разделы">
-          {TABS.map((t) => (
-            <button key={t.id} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
-              <Icon name={t.icon} />
-              {t.label}
-            </button>
-          ))}
-        </nav>
+      <div inert={!!active && !stale}>
+        <main>
+          {tab === 'today' && <Today data={data} settings={settings} now={now} onSettings={openSettings} />}
+          {tab === 'eat' && <Eat data={data} settings={settings} now={now} onSettings={openSettings} />}
+          {tab === 'progress' && <Progress data={data} settings={settings} now={now} onSettings={openSettings} />}
+        </main>
+        <div className="tabbar">
+          <nav aria-label="Разделы">
+            {TABS.map((t) => (
+              <button key={t.id} aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
+                <Icon name={t.icon} />
+                {t.label}
+              </button>
+            ))}
+          </nav>
+        </div>
+        {settingsOpen && <SettingsSheet data={data} settings={settings} now={now} onClose={() => setSettingsOpen(false)} />}
       </div>
-      {settingsOpen && <SettingsSheet settings={settings} now={now} onClose={() => setSettingsOpen(false)} />}
-      {data.active && data.active.date === now.ymd && <Workout key={data.active.startedAt} session={data.active} />}
+      {active && !stale && <Workout key={active.startedAt} session={active} />}
     </>
   );
 }

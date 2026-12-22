@@ -21,6 +21,14 @@ export function unlockAudio() {
   }
 }
 
+let voiceReady = false;
+
+/** На каждом нажатии: вернуть звук, если страница открылась заново или его прервал звонок. */
+export function wakeSound() {
+  if (!ctx || ctx.state !== 'running') unlockAudio();
+  if (!voiceReady) unlockVoice();
+}
+
 export function beep() {
   if (!ctx) return;
   try {
@@ -75,6 +83,7 @@ export function unlockVoice() {
     const u = new SpeechSynthesisUtterance(' ');
     u.volume = 0;
     s.speak(u);
+    voiceReady = true;
   } catch {
     /* без голоса тоже работаем */
   }
@@ -98,16 +107,27 @@ export function speak(text: string) {
 }
 
 // ---------- Экран не гаснет во время тренировки ----------
-let lock: { release: () => Promise<void> } | null = null;
+interface Lock {
+  released: boolean;
+  release: () => Promise<void>;
+}
+let lock: Lock | null = null;
+let asking = false;
 let wanted = false;
 
 export async function keepAwake() {
   wanted = true;
+  if (asking || (lock && !lock.released) || document.visibilityState !== 'visible') return;
+  const wl = (navigator as Navigator & { wakeLock?: { request: (t: 'screen') => Promise<Lock> } }).wakeLock;
+  if (!wl) return;
+  asking = true;
   try {
-    const wl = (navigator as Navigator & { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock;
-    if (wl && document.visibilityState === 'visible') lock = await wl.request('screen');
+    lock = await wl.request('screen');
+    if (!wanted) letSleep(); // тренировку закрыли, пока телефон отвечал
   } catch {
     lock = null;
+  } finally {
+    asking = false;
   }
 }
 

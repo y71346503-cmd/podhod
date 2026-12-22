@@ -59,7 +59,7 @@ function compare(e: EntryLog, prev: EntryLog | undefined): string | null {
 }
 
 /** history — все сохранённые тренировки; сравниваем с последней до startedAt. */
-export function summarize(entries: EntryLog[], startedAt: number, endedAt: number, history: WorkoutLog[]): Summary {
+export function summarize(entries: EntryLog[], startedAt: number, minutes: number, history: WorkoutLog[]): Summary {
   const done = entries.filter((e) => e.sets.length);
   const before = history.filter((w) => w.ts < startedAt).sort((a, b) => b.ts - a.ts);
   const lines = done.map((e): SummaryLine => {
@@ -73,7 +73,7 @@ export function summarize(entries: EntryLog[], startedAt: number, endedAt: numbe
     };
   });
   return {
-    minutes: Math.max(1, Math.round((endedAt - startedAt) / 60_000)),
+    minutes,
     exercises: done.length,
     sets: sum(done.map((e) => e.sets.length)),
     reps: sum(lines.filter((l) => !l.hold).map((l) => sum(l.values))),
@@ -130,8 +130,8 @@ export function totals(ws: WorkoutLog[]): Totals {
 }
 
 // ---------- Голос ----------
-export function sayTarget(name: string, target: number, hold: boolean, sets: number, setNo: number): string {
-  const what = hold ? `${target} ${plural(target, SECS_ACC)}` : `${target} ${plural(target, REPS)}`;
+export function sayTarget(name: string, target: number, hold: boolean, sets: number, setNo: number, perSide = false): string {
+  const what = `${target} ${plural(target, hold ? SECS_ACC : REPS)}${perSide ? ' на каждую сторону' : ''}`;
   if (setNo === 0) return `${name}. ${sets} ${plural(sets, SETS)} по ${what}.`;
   return `Подход ${setNo + 1}. ${what}.`;
 }

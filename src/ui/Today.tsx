@@ -10,6 +10,7 @@ import {
   deriveState,
   painUntil,
   programWeek,
+  stepsOn,
   weekProgress,
   type Version,
 } from '../logic/program';
@@ -18,7 +19,7 @@ import type { AppData } from './data';
 import { isSick, profileOf } from './data';
 import { Athlete } from './Athlete';
 import { ExerciseSheet } from './ExerciseSheet';
-import { Icon, useToast } from './kit';
+import { Icon, useLock, useToast } from './kit';
 import { TextLog } from './TextLog';
 import { startSession } from './Workout';
 
@@ -39,6 +40,7 @@ export const SORE_TEXT = 'Через 1–2 дня мышцы могут ныть
 function WalkButtons({ today, data }: { today: string; data: AppData }) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
+  const lock = useLock();
   const done = data.walks.filter((w) => w.date === today);
   async function add(kind: 'walk' | 'hike') {
     const id = await db.walks.add({ date: today, kind });
@@ -55,8 +57,8 @@ function WalkButtons({ today, data }: { today: string; data: AppData }) {
     );
   return (
     <div className="row">
-      <button className="btn grow" onClick={() => void add('walk')}>Прогулка</button>
-      <button className="btn grow" onClick={() => void add('hike')}>Поход</button>
+      <button className="btn grow" onClick={() => void lock(() => add('walk'))}>Прогулка</button>
+      <button className="btn grow" onClick={() => void lock(() => add('hike'))}>Поход</button>
     </div>
   );
 }
@@ -67,7 +69,7 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
   const profile = profileOf(settings);
   const state = useMemo(() => deriveState(profile, data.workouts, data.plans), [data.workouts, data.plans, settings]); // eslint-disable-line react-hooks/exhaustive-deps
   const sick = isSick(settings);
-  const status = dayStatus({ days: settings.days, workouts: data.workouts, today, sick });
+  const status = dayStatus({ days: settings.days, workouts: data.workouts, today, sick, startDate: settings.startDate, pauses: settings.pauses });
   const wp = weekProgress(settings.days, data.workouts, today);
   const week = programWeek(settings.startDate, today, settings.pauses);
 
@@ -162,7 +164,7 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
           </p>
           <WalkButtons today={today} data={data} />
           {status.canMakeUp && (
-            <button className="btn ghost" onClick={() => setMakeUp(true)}>Пропустил тренировку? Сделать сегодня</button>
+            <button className="btn ghost" onClick={() => setMakeUp(true)}>Потренироваться сегодня</button>
           )}
         </div>
       )}
@@ -244,7 +246,7 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
         </div>
       )}
 
-      {textOpen && <TextLog today={today} state={state} onClose={() => setTextOpen(false)} />}
+      {textOpen && <TextLog today={today} steps={stepsOn(profile, data.workouts, data.plans, today)} onClose={() => setTextOpen(false)} />}
       {info && <ExerciseSheet ex={info.ex} step={isHome(info.ex) ? info.step : undefined} onClose={() => setInfo(null)} />}
     </div>
   );
