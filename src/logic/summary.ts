@@ -21,6 +21,12 @@ export const WORKOUTS: [string, string, string] = ['тренировка', 'тр
 
 export const isHold = (ex: ExId, step?: number) => isHome(ex) && !!stepDef(ex, step ?? 1).hold;
 
+/** «Отжимания: 12, 10» · «Планка 20 секунд: 25 с» · «Тяга: 10 × 20 кг» */
+export function setsLine(e: EntryLog): string {
+  const sets = e.sets.map((s) => `${s.reps}${isHold(e.ex, e.step) ? ' с' : ''}${s.kg != null ? ` × ${String(s.kg).replace('.', ',')} кг` : ''}`);
+  return `${exName(e.ex, e.step)}: ${sets.join(', ') || '—'}`;
+}
+
 export interface SummaryLine {
   ex: ExId;
   name: string;

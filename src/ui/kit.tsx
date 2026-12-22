@@ -64,6 +64,9 @@ export function Sheet({ title, onClose, children }: { title: string; onClose: ()
       if (from?.isConnected) from.focus({ preventScroll: true });
     };
   }, []);
+  // Подсказка с прошлого экрана не должна закрывать поля и кнопки в открытой шторке.
+  const toast = useToast();
+  useEffect(() => toast(null), [toast]);
   return createPortal(
     <div className="sheet-backdrop" onClick={onClose} role="presentation">
       <div
@@ -141,13 +144,15 @@ interface ToastMsg {
   text: string;
   action?: { label: string; run: () => void };
 }
-const ToastCtx = createContext<(t: Omit<ToastMsg, 'id'>) => void>(() => {});
+type ShowToast = (t: Omit<ToastMsg, 'id'> | null) => void;
+const ToastCtx = createContext<ShowToast>(() => {});
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [msg, setMsg] = useState<ToastMsg | null>(null);
   const timer = useRef<number | undefined>(undefined);
-  const show = useCallback((t: Omit<ToastMsg, 'id'>) => {
+  const show = useCallback<ShowToast>((t) => {
     window.clearTimeout(timer.current);
+    if (!t) return setMsg(null);
     setMsg({ ...t, id: Date.now() });
     timer.current = window.setTimeout(() => setMsg(null), t.action ? 7000 : 3500);
   }, []);

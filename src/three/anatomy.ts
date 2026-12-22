@@ -1,7 +1,7 @@
 // Анатомический атлет, как учебная модель: корпус, цельные рука и нога, голова, кисти и стопы.
 // Здесь только форма и расположение мышц; сама лепка — в sculpt.ts, «глина» для головы и кистей — в field.ts.
 // Рука и нога — одна сетка от плеча до запястья и от таза до щиколотки: суставы гнутся без швов (figure.ts).
-import { BONE } from '../logic/rig';
+import { BALL, BONE } from '../logic/rig';
 import type { P3 } from './body';
 import { NECK_LEN, TWIST, type Anatomy, type Geo } from './parts';
 import { cone, cut, ell, shell, smin, type Field, type Shell } from './field';
@@ -17,6 +17,8 @@ const STEP = 0.36;
 export const armSkin = (y: number) => 4 * smooth(BONE.upper - 3, BONE.upper + 3, y) + TWIST * Math.min(1, Math.max(0, (y - 18.5) / 11.5)) + 2 * smooth(29.4, 32.6, y);
 /** Нога: 0 — таз, 1–3 — сгиб в тазу, 4 — бедро, 5–7 — сгиб колена, 8 — голень. */
 export const legSkin = (y: number) => 4 * smooth(-5.5, 5.5, y) + 4 * smooth(BONE.thigh - 3.6, BONE.thigh + 3.6, y);
+/** Стопа: 0 — сама стопа, 3 — пальцы. */
+export const footSkin = (y: number) => 3 * smooth(BALL.at - 1.3, BALL.at + 1.3, y);
 /** Корпус: 0 — грудь, 4 — таз. */
 export const torsoSkin = (y: number) => 4 * (1 - smooth(-1, 12, y));
 
@@ -450,7 +452,7 @@ function footGeo(): Geo {
       { c: 'green', h: 0.14, side: 1, pts: [[1.6, 0.75], [4.4, 1.35]], w: [0.55, 0.45] },
       { c: 'peri', h: 0.14, side: -1, pts: [[-1, 0], [3, 0], [6.4, 0]], w: [0.8, 1.1, 0.9] },
     ],
-    { bare: 0.03, groove: 0.1 },
+    { bare: 0.03, groove: 0.1, skin: footSkin },
   );
 }
 

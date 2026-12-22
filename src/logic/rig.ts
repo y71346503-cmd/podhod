@@ -18,6 +18,9 @@ export const BONE = {
   hipHalf: 4.5, // полуширина таза (вид спереди)
 } as const;
 
+/** Подушечка стопы: сколько от щиколотки вдоль стопы и вниз от неё, и её радиус. Здесь гнутся пальцы. */
+export const BALL = { at: 7.5, down: 2.7, up: 0.7 } as const;
+
 export interface Pose {
   /** Центр таза */
   hip: V;
@@ -103,13 +106,14 @@ export function solve(p: Pose, front = false): Skeleton {
   const hipJoint: [V, V] = front ? [add(p.hip, mul(perp, -BONE.hipHalf)), add(p.hip, mul(perp, BONE.hipHalf))] : [p.hip, p.hip];
   const face = p.face ?? 1;
   const faceDir = dir(p.spine - 90 * face);
-  // Колено смотрит вперёд (туда же, куда грудь), локоть — назад и вниз по корпусу.
+  // Локоть сгибается назад и вниз по корпусу. Колено — вперёд относительно самой ноги:
+  // при наклоне грудь смотрит в пол, и по ней сторону не определить.
   const elbowPref: V = [-sd[0] - faceDir[0], -sd[1] - faceDir[1]];
   const upper = BONE.upper * (p.upperK ?? 1);
   const arms = [0, 1].map((i) => limb(shoulder[i], p.hand[i], upper, BONE.fore, p.elbow?.[i], elbowPref));
-  const legs = [0, 1].map((i) => limb(hipJoint[i], p.foot[i], BONE.thigh, BONE.shin, p.knee?.[i], faceDir));
-  // По умолчанию стопа стоит на полу носком туда, куда смотрит грудь.
-  const flat = faceDir[0] >= 0 ? 0 : 180;
+  const legs = [0, 1].map((i) => limb(hipJoint[i], p.foot[i], BONE.thigh, BONE.shin, p.knee?.[i] ?? face, faceDir));
+  // По умолчанию стопа стоит на полу носком вперёд: куда смотрело бы лицо, если выпрямиться.
+  const flat = face > 0 ? 0 : 180;
   const toeAng = p.toe ?? [flat, flat];
   const ankle: [V, V] = [legs[0].end, legs[1].end];
   return {

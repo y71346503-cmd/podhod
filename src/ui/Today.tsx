@@ -2,6 +2,7 @@
 import { useMemo, useState } from 'react';
 import { db, updateSettings, type Settings } from '../db/db';
 import { formatDay, formatShort, WEEKDAYS_FULL, type LocalNow } from '../logic/dates';
+import { setsLine } from '../logic/summary';
 import { exArea, exName, exScheme, HOME, isHome, type ExId } from '../logic/exercises';
 import { GYM_INFO } from '../logic/places';
 import {
@@ -139,7 +140,7 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
             <div key={i} className="stack" style={{ gap: 4 }}>
               <span className="badge" style={{ alignSelf: 'flex-start' }}>{VERSION_RU[w.version]}</span>
               <p className="small">
-                {w.entries.map((e) => `${exName(e.ex, e.step)}: ${e.sets.map((s) => s.reps).join(', ')}`).join(' · ')}
+                {w.entries.map((e) => setsLine(e)).join(' · ')}
               </p>
             </div>
           ))}

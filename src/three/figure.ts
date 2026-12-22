@@ -17,7 +17,7 @@ import {
   type Object3D,
 } from 'three';
 import { ANIMS, type AnimId } from '../logic/poses';
-import { BONE } from '../logic/rig';
+import { BALL, BONE } from '../logic/rig';
 import { TECH, type Technique } from '../logic/technique';
 import type { Body3, P3 } from './body';
 import { COLORS, GRIP, GROUPS, TWIST, type Anatomy, type Geo } from './parts';
@@ -46,10 +46,14 @@ function toGeometry(s: Geo): BufferGeometry {
 const RED = new Color('#e01a10');
 const RED2 = new Color('#f2705c');
 const flags = () => ({ value: new Array<number>(GROUPS.length).fill(0) });
-const hot = { uMain: flags(), uAlso: flags(), uRed: { value: RED }, uRed2: { value: RED2 }, uPal: { value: PALETTE } };
+const hot = { uMain: flags(), uAlso: flags(), uRed: { value: RED }, uRed2: { value: RED2 }, uPal: { value: PALETTE }, uCalm: { value: 0 } };
 
-/** Какие мышцы подсветить в этом упражнении. У разминки и растяжки подсветки нет. */
-export function setHot(id: AnimId) {
+/**
+ * Какие мышцы подсветить в этом упражнении. У разминки и растяжки подсветки нет.
+ * calm — остальные мышцы почти без цвета: на схеме спереди и сзади важны только красные.
+ */
+export function setHot(id: AnimId, calm = false) {
+  hot.uCalm.value = calm ? 1 : 0;
   const t = (TECH as Partial<Record<string, Technique>>)[id];
   GROUPS.forEach((g, i) => {
     hot.uMain.value[i] = t?.main.includes(g) ? 1 : 0;
@@ -77,6 +81,7 @@ uniform float uAlso[${n}];
 uniform vec3 uRed;
 uniform vec3 uRed2;
 uniform vec3 uPal[${PALETTE.length}];
+uniform float uCalm;
 varying vec3 vColA;
 varying vec3 vColB;
 varying vec4 vFx;
@@ -86,7 +91,8 @@ vec4 paint(float code, float belly) {
   int g = int(floor((code + 0.5) / 32.0)) - 1;
   float a = g >= 0 ? uMain[g] : 0.0;
   float b = g >= 0 ? uAlso[g] : 0.0;
-  vec3 k = mix(mix(uPal[c], uRed2, b * 0.92), uRed, a * 0.96);
+  vec3 rest = mix(uPal[c], uPal[0] * 0.8, c > 0 ? uCalm * 0.86 : 0.0);
+  vec3 k = mix(mix(rest, uRed2, b * 0.92), uRed, a * 0.96);
   return vec4(mix(uPal[0], k, belly), (a + b * 0.35) * belly);
 }`,
       )
@@ -185,34 +191,40 @@ function local(a: Quaternion, b: Quaternion, mirror: boolean): Quaternion {
 }
 
 const ID = new Quaternion();
+const X = new Vector3(1, 0, 0);
 const Y = new Vector3(0, 1, 0);
+/** Насколько ниже щиколотки начинается сетка стопы: подошва касается пола. */
+const SINK = 1.5;
 
 /** Сетка с цепочкой костей: сустав гнётся в несколько приёмов, поэтому сгиб круглый, без складки. */
 class Limb {
   mesh: SkinnedMesh;
   bones: Bone[] = [];
 
-  /** joints: [высота сустава на сетке, номер кости-родителя, сколько костей] */
-  constructor(g: BufferGeometry, mat: Material, joints: [number, number, number][]) {
+  /** joints: [высота сустава на сетке, номер кости-родителя, сколько костей, глубина сустава] */
+  constructor(g: BufferGeometry, mat: Material, joints: [number, number, number, number?][]) {
     this.mesh = new SkinnedMesh(g, mat);
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
     const inv: Matrix4[] = [];
     const base: number[] = [];
+    const deep: number[] = [];
     const root = new Bone();
     this.mesh.add(root);
     this.bones.push(root);
     inv.push(new Matrix4());
     base.push(0);
-    for (const [y, parent, count] of joints) {
+    deep.push(0);
+    for (const [y, parent, count, z = 0] of joints) {
       for (let k = 0; k < count; k++) {
         const b = new Bone();
         this.bones[parent].add(b);
-        b.position.y = y - base[parent];
+        b.position.set(0, y - base[parent], z - deep[parent]);
         this.bones.push(b);
         base.push(y);
-        inv.push(new Matrix4().makeTranslation(0, -y, 0));
+        deep.push(z);
+        inv.push(new Matrix4().makeTranslation(0, -y, -z));
       }
     }
     this.mesh.updateMatrixWorld(true);
@@ -272,7 +284,7 @@ export class Figure {
   private neck: Mesh;
   private arm: [Limb, Limb];
   private leg: [Limb, Limb];
-  private foot: [Mesh, Mesh];
+  private foot: [Limb, Limb];
   private open: [Mesh, Mesh];
   private fist: [Mesh, Mesh];
 
@@ -289,10 +301,10 @@ export class Figure {
     this.neck = mesh(A.neck);
     this.arm = pair(() => new Limb(A.arm, mat, [[BONE.upper, 0, 4], [BONE.upper, 4, TWIST], [BONE.upper + BONE.fore, 4 + TWIST, 2]]));
     this.leg = pair(() => new Limb(A.leg, mat, [[0, 0, 4], [BONE.thigh, 4, 4]]));
-    this.foot = pair(() => mesh(A.foot));
+    this.foot = pair(() => new Limb(A.foot, mat, [[BALL.at, 0, 3, SINK - BALL.down]]));
     this.open = pair(() => mesh(A.handOpen));
     this.fist = pair(() => mesh(A.handFist));
-    this.root.add(this.torso.mesh, this.head, this.neck, ...this.arm.map((x) => x.mesh), ...this.leg.map((x) => x.mesh), ...this.foot, ...this.open, ...this.fist);
+    this.root.add(this.torso.mesh, this.head, this.neck, ...this.arm.map((x) => x.mesh), ...this.leg.map((x) => x.mesh), ...this.foot.map((x) => x.mesh), ...this.open, ...this.fist);
   }
 
   pose(b: Body3, id: AnimId) {
@@ -359,7 +371,8 @@ export class Figure {
       put(leg.mesh, hj, qPelvis, legMirror);
       leg.bend(1, 4, local(qPelvis, qT, legMirror));
       leg.bend(5, 4, local(qT, qS, legMirror));
-      put(this.foot[i], an.addScaledVector(fn, -1.1), frame(fd, fn), legMirror);
+      put(this.foot[i].mesh, an.addScaledVector(fn, -SINK), frame(fd, fn), legMirror);
+      this.foot[i].bend(1, 3, new Quaternion().setFromAxisAngle(X, b.toe[i]));
     }
   }
 

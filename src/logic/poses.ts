@@ -1,6 +1,6 @@
 // Анимации упражнений: ключевые позы, темп и снаряды. Атлет смотрит вправо, пол y = 0.
 import type { SchemeId } from './exercises';
-import { BONE, bendToward, onArc, straightBody, type Pose, type V } from './rig';
+import { BALL, BONE, bendToward, onArc, straightBody, type Pose, type V } from './rig';
 
 export type WarmId = 'wMarch' | 'wArmCircles' | 'wSideBend' | 'wallPush';
 export type StretchId = 'sQuad' | 'sHam' | 'sChest' | 'sChild';
@@ -33,11 +33,15 @@ export interface Anim {
 
 // ---------- Мерки ----------
 const ANK = 3.5; // щиколотка над полом, стопа на полу
+const MAT = 1.2; // толщина коврика
+const SEAT = 25; // высота сиденья стула
 const H = 50.2; // таз стоя
 const SH = H + BONE.shoulderAt; // плечо стоя
 /** От щиколотки до плеча, тело прямое */
 const BODY = BONE.thigh + BONE.shin + BONE.shoulderAt - 0.08;
 const KNEE_BODY = BONE.thigh + BONE.shoulderAt - 0.4;
+/** Щиколотка над опорой, когда стоишь на пальцах: пятка поднята, стопа наклонена на p градусов. */
+export const tipToe = (p: number) => BALL.up + BALL.at * Math.sin((p * Math.PI) / 180) + BALL.down * Math.cos((p * Math.PI) / 180);
 
 const add = (a: V, b: V): V => [a[0] + b[0], a[1] + b[1]];
 /** Дальняя рука или нога чуть позади ближней — так видно, что их две. */
@@ -73,8 +77,8 @@ const pushIncline: Anim = {
   sec: 2.4,
   props: [{ k: 'table', x0: 30, x1: 66, h: 42 }],
   frames: [
-    lean([-30, 6], 64, [33, 44.5], { toe: [-35, -35] }),
-    lean([-30, 6], 53, [33, 44.5], { toe: [-35, -35] }),
+    lean([-30, tipToe(38)], 64, [33, 44.5], { toe: [-38, -38] }),
+    lean([-30, tipToe(38)], 53, [33, 44.5], { toe: [-38, -38] }),
   ],
 };
 
@@ -95,13 +99,13 @@ const pushKnee: Anim = {
 const pushFull: Anim = {
   sec: 2.4,
   props: [{ k: 'mat', x0: -62, x1: 30 }],
-  frames: [lean([-52, 6], 33, [18, 2.5], { toe: [-40, -40] }), lean([-52, 6], 16, [18, 2.5], { toe: [-40, -40] })],
+  frames: [lean([-52, MAT + tipToe(65)], 33, [18, 2.5], { toe: [-65, -65] }), lean([-52, MAT + tipToe(65)], 16, [18, 2.5], { toe: [-65, -65] })],
 };
 
 const pushDecline: Anim = {
   sec: 2.6,
   props: [{ k: 'chair', x: -50, back: -1 }],
-  frames: [lean([-50, 29], 33, [22, 2.5], { toe: [-55, -55] }), lean([-50, 29], 17, [22, 2.5], { toe: [-55, -55] })],
+  frames: [lean([-50, SEAT + tipToe(72)], 33, [22, 2.5], { toe: [-72, -72] }), lean([-50, SEAT + tipToe(72)], 17, [22, 2.5], { toe: [-72, -72] })],
 };
 
 // ---------- Спина ----------
@@ -194,8 +198,8 @@ const lungeBack: Anim = {
   sec: 3.4,
   frames: [
     lungePose([0, H], [1, ANK], 0),
-    lungePose([-4, 44], [-20, 13], -40),
-    lungePose([-9, 28.5], [-34, 6.5], -35),
+    lungePose([-4, 44], [-20, 13], -45),
+    lungePose([-9, 28.5], [-34, tipToe(70)], -70),
   ],
 };
 // Сдвигаем переднюю ногу в первой позе к стойке
@@ -225,24 +229,24 @@ const pressStand: Anim = {
 };
 const pike: Anim = {
   sec: 2.8,
-  props: [{ k: 'mat', x0: -40, x1: 28 }],
+  props: [{ k: 'mat', x0: -46, x1: 28 }],
   frames: [
-    { hip: [-8, 47.5], spine: -36.9, hand: both([16, 2.5]), foot: both([-30, 6]), toe: [-40, -40] },
-    { hip: [-2, 42], spine: -58.7, hand: both([16, 2.5]), foot: both([-30, 6]), toe: [-40, -40] },
+    { hip: [-8, 47.5], spine: -36.9, hand: both([16, 2.5]), foot: both([-33, MAT + tipToe(40)]), toe: [-40, -40] },
+    { hip: [-2, 42], spine: -58.7, hand: both([16, 2.5]), foot: both([-33, MAT + tipToe(40)]), toe: [-40, -40] },
   ],
 };
 const pikeHigh: Anim = {
   sec: 2.8,
   props: [{ k: 'chair', x: -34, back: -1 }],
   frames: [
-    { hip: [8, 56], spine: -81.2, hand: both([15, 2.5]), foot: both([-30, 29]), toe: [-20, -20] },
-    { hip: [9.5, 44.5], spine: -80, hand: both([15, 2.5]), foot: both([-30, 29]), toe: [-20, -20] },
+    { hip: [8, 56], spine: -81.2, hand: both([15, 2.5]), foot: both([-32, SEAT + tipToe(60)]), toe: [-60, -60] },
+    { hip: [12.8, 46.8], spine: -82, hand: both([15, 2.5]), foot: both([-32, SEAT + tipToe(60)]), toe: [-60, -60] },
   ],
 };
 
 // ---------- Пресс ----------
 function plankPose(shY: number): Pose {
-  const p = lean([-52, 6], shY, [34.5, 3], { toe: [-45, -45], elbow: [-1, -1] });
+  const p = lean([-52, MAT + tipToe(65)], shY, [34.5, 3], { toe: [-65, -65], elbow: [-1, -1] });
   p.hand = [[34.5, 3], [33, 3]];
   return p;
 }
@@ -284,7 +288,6 @@ function benchPose(hand: V, upperK: number, spread: number): Pose {
     foot: both([-40, ANK], -2.5),
     elbow: [1, 1],
     upperK,
-    toe: [0, 0],
   };
 }
 const benchDb: Anim = {
@@ -346,7 +349,7 @@ const cableRow: Anim = {
 const rdl: Anim = {
   sec: 3.2,
   props: [{ k: 'db', hand: 1 }, { k: 'db', hand: 0 }],
-  frames: [stand(), { hip: [-11, 44.5], spine: 14, head: 25, hand: both([15.5, 21]), foot: both([3, ANK], -2.5) }],
+  frames: [stand(), { hip: [-12.3, 45.4], spine: 14, head: 25, hand: both([15.5, 21]), foot: both([3, ANK], -2.5) }],
 };
 
 function curlPose(theta: number): Pose {

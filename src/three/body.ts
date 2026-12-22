@@ -3,7 +3,7 @@
 // обратной кинематикой, поэтому кости не растягиваются, а сторона сгиба берётся из 2D.
 // Без three.js — только простая векторная математика, чтобы это можно было проверять тестами.
 import { ANIMS, type AnimId } from '../logic/poses';
-import { BONE, dist, samplePose, solve, type V } from '../logic/rig';
+import { BALL, BONE, dist, samplePose, solve, type V } from '../logic/rig';
 
 export type P3 = [number, number, number];
 type T2 = [P3, P3];
@@ -58,28 +58,41 @@ interface Cfg {
   elbowBack: number;
   /** Куда уходит локоть: вперёд, вверх, наружу. Без этого — сторона сгиба из 2D */
   pole?: P3;
+  /** Высота камеры, если обычная прячет работающую мышцу */
+  el?: number;
+  /** Высота опоры под пальцами ног, если атлет стоит на носках */
+  tip?: number;
 }
 
 const DEF: Cfg = { handZ: 11, footZ: 5.5, elbowOut: false, yaw: 0.6, pelvis: null, elbowBack: 0 };
 const CFG: Partial<Record<AnimId, Partial<Cfg>>> = {
-  rowTwo: { handZ: 5.5 },
+  // Лицом вниз грудь и пресс видно только спереди и снизу.
+  pushFull: { yaw: 0.95, el: 0.08, tip: 1.2 },
+  pushKnee: { yaw: 0.95, el: 0.08 },
+  pushIncline: { el: 0.08, tip: 0 },
+  pushDecline: { yaw: 0.85, el: 0.06, tip: 25 },
+  pike: { tip: 1.2 },
+  pikeHigh: { tip: 25 },
+  lungeBack: { tip: 0 },
+  // Тяги и подтягивания — сзади-сбоку: работает спина.
+  rowTwo: { handZ: 5.5, yaw: -0.5 },
   squatGoblet: { handZ: 7.6, footZ: 8.5 },
   pressStand: { handZ: 7.6, footZ: 6.5 },
   squat: { footZ: 8 },
   squatChair: { footZ: 8 },
-  rdl: { handZ: 6.5 },
+  rdl: { handZ: 6.5, yaw: -0.5 },
   curl: { handZ: 10.5 },
   benchDb: { pole: [-4.7, -9.2, 6.1] },
-  pulldown: { handZ: 15, elbowOut: true },
+  pulldown: { handZ: 15, elbowOut: true, yaw: -0.5 },
   seatedPress: { pole: [1.6, -12.8, 5.4] },
-  pullup: { handZ: 13.5, elbowOut: true },
-  pullNeg: { handZ: 13.5, elbowOut: true },
+  pullup: { handZ: 13.5, elbowOut: true, yaw: -0.8 },
+  pullNeg: { handZ: 13.5, elbowOut: true, yaw: -0.8 },
   sChest: { handZ: 1.6 },
-  cableRow: { handZ: 3.5 },
+  cableRow: { handZ: 3.5, yaw: -0.65 },
   lateral: { elbowBack: 3.5 },
-  stand: { elbowBack: 3 },
+  stand: { elbowBack: 3, el: 0.04 },
   wSideBend: { pelvis: 90 },
-  plank: { handZ: 8.5 },
+  plank: { handZ: 8.5, yaw: 0.85, el: 0.06, tip: 1.2 },
   sChild: { handZ: 9 },
   wallPush: { yaw: 0.32 },
   sQuad: { yaw: 0.32 },
@@ -113,6 +126,8 @@ export interface Body3 {
   /** Стопа: от пятки к носку и «верх» стопы */
   fd: T2;
   fn: T2;
+  /** На сколько отогнуты пальцы ног, радианы: пятка поднята, пальцы лежат на опоре */
+  toe: [number, number];
 }
 
 const two = <T>(f: (i: 0 | 1) => T): [T, T] => [f(0), f(1)];
@@ -123,6 +138,14 @@ function sym(p: [V, V]): [V, V] {
   if (dist(p[0], p[1]) >= 3) return p;
   const m: V = [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2];
   return [m, m];
+}
+
+/** Пальцы ложатся на опору, когда подушечка стопы рядом с ней; в воздухе стопа прямая. */
+function toeBend(fd: P3, ankleY: number, tip: number | undefined): number {
+  if (tip === undefined || fd[1] >= 0) return 0;
+  const pitch = Math.asin(Math.min(1, -fd[1]));
+  const ball = ankleY - BALL.at * Math.sin(pitch) - BALL.down * Math.cos(pitch) - BALL.up - tip;
+  return pitch * Math.min(1, Math.max(0, 1 - ball / 4));
 }
 
 export function bodyAt(id: AnimId, phase: number): Body3 {
@@ -164,11 +187,13 @@ export function bodyAt(id: AnimId, phase: number): Body3 {
       an: two((i) => legs[i].end),
       fd,
       fn: two((i) => ortho(up, fd[i])),
+      toe: [0, 0],
     };
   }
 
   // Вид сбоку: индекс 0 — ближняя к зрителю сторона (+z).
   const zs = [1, -1] as const;
+  const face = pose.face ?? 1;
   const w2 = sym(sk.wrist);
   const a2 = sym(sk.ankle);
   const sh = two((i) => P(sk.shoulder[i], zs[i] * SH_Z));
@@ -180,9 +205,11 @@ export function bodyAt(id: AnimId, phase: number): Body3 {
     return ik3(sh[i], P(w2[i], zs[i] * (pose.spread ?? c.handZ)), BONE.upper, BONE.fore, pole);
   });
   const legs = two((i) => {
-    let pole = sub3(P(sk.knee[i], zs[i] * HIP_Z), hj[i]);
+    // Колено — вперёд относительно ноги: у почти прямой ноги 2D-точка колена стороны не подскажет.
+    const an = P(a2[i], zs[i] * c.footZ);
+    let pole = cross3(norm3(sub3(an, hj[i])), lat);
     if (c.footZ > 6.5) pole = add3(norm3(pole), [0, 0, zs[i] * 0.35]);
-    return ik3(hj[i], P(a2[i], zs[i] * c.footZ), BONE.thigh, BONE.shin, pole);
+    return ik3(hj[i], an, BONE.thigh, BONE.shin, pole);
   });
   const fd = two((i) => {
     const d = norm3([sk.toe[i][0] - sk.ankle[i][0], sk.toe[i][1] - sk.ankle[i][1], 0]);
@@ -199,6 +226,7 @@ export function bodyAt(id: AnimId, phase: number): Body3 {
     fd,
     // Верх стопы — поворот направления стопы на 90° в плоскости движения: стоя это вверх,
     // в «позе ребёнка» подошвы смотрят вверх, как и должно быть.
-    fn: two((i) => ortho([-fd[i][1], fd[i][0], 0], fd[i])),
+    fn: two((i) => ortho([-fd[i][1] * face, fd[i][0] * face, 0], fd[i])),
+    toe: two((i) => toeBend(fd[i], legs[i].end[1], c.tip)),
   };
 }

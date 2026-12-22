@@ -184,6 +184,7 @@ function buildProp(p: Prop, m: Mats, g: Group, dyn: ((b: Body3) => void)[], fron
       g.add(rod(new Vector3(-3, 22, 0), new Vector3(14, 40, 0), 1.1, m.iron));
       g.add(zRod(14, 40, 10, 3.8, m.pad));
       const cable = mesh(ROD, m.iron2);
+      cable.castShadow = false; // тонкая тень рассыпается на точки
       const bar = mesh(ROD, m.iron);
       g.add(cable, bar);
       dyn.push((b) => {
@@ -201,6 +202,7 @@ function buildProp(p: Prop, m: Mats, g: Group, dyn: ((b: Body3) => void)[], fron
       g.add(put(rbox(33, 3.4, 12, m.pad, 1.2), -10.5, 10.3));
       for (const x of [-22.5, 1.5]) g.add(put(rbox(3, 8.6, 10, m.iron, 0.5), x, 4.3));
       const cable = mesh(ROD, m.iron2);
+      cable.castShadow = false; // тонкая тень рассыпается на точки
       const handle = rbox(2.8, 7, 8, m.iron, 1);
       g.add(cable, handle);
       dyn.push((b) => {
@@ -332,7 +334,7 @@ function frameInfo(id: AnimId, built: Built): Omit<Info, 'built'> {
     center: box.getCenter(new Vector3()),
     pts: frame,
     radius: size.length() / 2,
-    el: size.y < 55 ? 0.3 : id === 'stand' ? 0.04 : 0.15,
+    el: cfgOf(id).el ?? (size.y < 55 ? 0.3 : 0.15),
     yaw: cfgOf(id).yaw,
   };
 }
@@ -494,7 +496,9 @@ function show(id: AnimId, info: Info) {
   shownId = id;
   const c = info.center;
   const R = info.radius + 12;
-  key.position.set(c.x + 50, c.y + 160, c.z + 85);
+  // Свет со стороны камеры: освещена видимая сторона, а тень уходит за атлета.
+  const side = info.yaw < 0 ? -1 : 1;
+  key.position.set(c.x + side * 50, c.y + 160, c.z + 85);
   key.target.position.copy(c);
   key.shadow.camera.left = -R;
   key.shadow.camera.right = R;
@@ -503,7 +507,7 @@ function show(id: AnimId, info: Info) {
   key.shadow.camera.near = 1;
   key.shadow.camera.far = 500;
   key.shadow.camera.updateProjectionMatrix();
-  rim.position.set(c.x - 90, c.y + 60, c.z - 100);
+  rim.position.set(c.x - side * 90, c.y + 60, c.z - 100);
   rim.target.position.copy(c);
   disc.position.set(c.x, 0.02, c.z);
   disc.scale.setScalar(R * 2.2);
@@ -556,7 +560,7 @@ function draw(v: View, now: number) {
   applyTheme();
   const b = bodyAt(v.id, phase);
   rig.pose(b, v.id);
-  setHot(v.hot);
+  setHot(v.hot, v.id === 'stand');
   for (const f of info.built.dyn) f(b);
   show(v.id, info);
   aim(v.thumb ? { ...info, pts: thumbPts(v.id, b, info.built) } : info, v.yaw, v.w / v.h);

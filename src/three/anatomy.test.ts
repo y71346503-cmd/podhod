@@ -25,7 +25,7 @@ describe('анатомия', () => {
   }
 
   it('у гибких частей вес костей в каждой точке равен единице', () => {
-    for (const k of ['torso', 'arm', 'leg'] as const) {
+    for (const k of ['torso', 'arm', 'leg', 'foot'] as const) {
       const w = A[k].weights!;
       expect(A[k].bones!.length).toBe(w.length);
       for (let i = 0; i < w.length; i += 4) if (Math.abs(w[i] + w[i + 1] + w[i + 2] + w[i + 3] - 1) > 1e-5) throw new Error(`${k} ${i}`);

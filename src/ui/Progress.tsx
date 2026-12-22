@@ -19,6 +19,7 @@ import {
   type Version,
   type WorkoutLog,
 } from '../logic/program';
+import { setsLine } from '../logic/summary';
 import { overallFeel } from '../logic/parse';
 import { buildReport, measurePair, VERSION_RU, type Measure } from '../logic/report';
 import { BackupNag } from './Backup';
@@ -31,8 +32,6 @@ import { TestFields, type TestValues } from './Onboarding';
 export const MEASURE_HINT = 'Меряй утром, в одном и том же месте. Внешне разница обычно видна через 2–3 месяца.';
 
 const isHold = (e: EntryLog) => holdTarget(e.ex, e.step ?? 1) != null;
-const setsText = (e: EntryLog) =>
-  e.sets.map((s) => `${s.reps}${isHold(e) ? ' с' : ''}${s.kg != null ? ` × ${String(s.kg).replace('.', ',')} кг` : ''}`).join(', ') || '—';
 
 type SheetKind = null | 'plan' | { test: StrengthTest | null } | { measure: Measure | null } | { edit: WorkoutLog };
 
@@ -47,8 +46,9 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
   const [showAll, setShowAll] = useState(false);
 
   const tests = data.tests;
-  const first = tests[0];
   const last = tests[tests.length - 1];
+  // Два теста за один день — это ещё не «было → стало».
+  const first = tests[0]?.date === last?.date ? last : tests[0];
   const testDue = retestDue(tests, today);
   const nextTest = last ? addDays(last.date, 28) : null;
 
@@ -119,7 +119,7 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
           </>
         ) : null}
         {first && last && <TestBars first={first} last={last} />}
-        {tests.length < 2 && <p className="small">После второго теста здесь будет «было → стало».</p>}
+        {first === last && <p className="small">После второго теста здесь будет «было → стало».</p>}
         {!testDue && (
           <div className="row between">
             <span className="small">{nextTest ? `Следующий тест: ${formatDay(nextTest)}` : 'Тестов пока нет'}</span>
@@ -200,7 +200,7 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
                 <span className="title">{formatDay(w.date)}</span>
                 <span className="badge">{VERSION_RU[w.version]}{w.gym ? ` · зал ${w.gym}` : ''}</span>
               </div>
-              <div className="small num">{w.entries.map((e) => `${exName(e.ex, e.step)}: ${setsText(e)}`).join(' · ') || 'без упражнений'}</div>
+              <div className="small num">{w.entries.map((e) => setsLine(e)).join(' · ') || 'без упражнений'}</div>
               {w.note && <div className="small">Заметка: {w.note}</div>}
             </button>
           ))}
@@ -245,6 +245,7 @@ function Fix<T extends { id?: number; date: string }>({ rows, onPick }: { rows: 
     );
   return (
     <div className="row wrap">
+      <span className="small">Какую?</span>
       {rows.slice(-6).map((r) => (
         <button className="btn outline chip num" key={r.id} onClick={() => onPick(r)}>
           {formatShort(r.date)}
