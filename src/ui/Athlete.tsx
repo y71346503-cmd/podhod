@@ -413,17 +413,17 @@ function usePhase(sec: number, run: boolean): number | null {
 }
 
 /** Плоский атлет в SVG — запасной вариант без WebGL. */
-export function Athlete2D({ id, still = false, label, className = '' }: { id: AnimId; still?: boolean; label?: string; className?: string }) {
+export function Athlete2D({ id, still = false, label, className = '', flip, back }: AthleteProps) {
   const anim = ANIMS[id];
   const box = useMemo(() => frameOf(anim), [anim]);
   const run = !still && !reduceMotion();
   const live = usePhase(anim.sec, run);
-  const phase = live ?? (anim.mode === 'loop' ? 0 : 0.5);
+  const phase = (back && live != null ? 1 - live : live) ?? (anim.mode === 'loop' ? 0 : 0.5);
   const sk = solve(samplePose(anim.frames, phase, anim.mode, anim.timing), anim.view === 'front');
   const floorW = box.w + 20;
   return (
     <svg
-      className={`athlete ${className}`}
+      className={`athlete${flip ? ' flip' : ''} ${className}`}
       viewBox={`${box.x.toFixed(1)} ${box.y.toFixed(1)} ${box.w.toFixed(1)} ${box.h.toFixed(1)}`}
       role="img"
       aria-label={label ? `Как делать: ${label}` : 'Как делать упражнение'}
@@ -445,6 +445,10 @@ interface AthleteProps {
   /** Чьи мышцы подсветить и с какой стороны смотреть, если не так, как в самом движении */
   hot?: AnimId;
   yaw?: number;
+  /** Зеркально: другой бок, другая нога */
+  flip?: boolean;
+  /** Движение в обратную сторону */
+  back?: boolean;
 }
 
 export const has3D = () => typeof window !== 'undefined' && 'WebGLRenderingContext' in window && typeof ResizeObserver !== 'undefined';
@@ -459,7 +463,7 @@ export function Athlete(props: AthleteProps) {
   return <Athlete3D {...props} onFail={() => setFlat(true)} />;
 }
 
-export function Athlete3D({ id, still = false, label, className = '', hot, yaw, onFail }: AthleteProps & { onFail: () => void }) {
+export function Athlete3D({ id, still = false, label, className = '', hot, yaw, flip, back, onFail }: AthleteProps & { onFail: () => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const fail = useRef(onFail);
   fail.current = onFail;
@@ -470,7 +474,7 @@ export function Athlete3D({ id, still = false, label, className = '', hot, yaw, 
       .then(async (m) => {
         const ok = await m.open();
         if (dead || !ref.current) return;
-        if (ok) handle = m.mount(ref.current, { id, hot, yaw, animate: !still && !reduceMotion(), interactive: !still, thumb: still && !hot, onFail: () => fail.current() });
+        if (ok) handle = m.mount(ref.current, { id, hot, yaw, back, animate: !still && !reduceMotion(), interactive: !still, thumb: still && !hot, onFail: () => fail.current() });
         if (!handle) fail.current();
       })
       .catch(() => {
@@ -480,11 +484,11 @@ export function Athlete3D({ id, still = false, label, className = '', hot, yaw, 
       dead = true;
       handle?.dispose();
     };
-  }, [id, still, hot, yaw]);
+  }, [id, still, hot, yaw, back]);
   return (
     <canvas
       ref={ref}
-      className={`athlete a3d${still ? '' : ' turn'} ${className}`}
+      className={`athlete a3d${still ? '' : ' turn'}${flip ? ' flip' : ''} ${className}`}
       role="img"
       aria-label={hot ? label : label ? `Как делать: ${label}` : 'Как делать упражнение'}
     />

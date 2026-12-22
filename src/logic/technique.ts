@@ -237,18 +237,20 @@ export interface Move {
   sec?: number;
   reps?: number;
   hint: string;
+  /** Что сказать на середине: сменить ногу или направление */
+  half?: string;
 }
 
 export const WARM_MOVES: Move[] = [
   { name: 'Шаги на месте', anim: 'wMarch', sec: 60, hint: 'Колени повыше, руки работают' },
-  { name: 'Круги руками', anim: 'wArmCircles', sec: 60, hint: 'Полминуты вперёд, полминуты назад' },
+  { name: 'Круги руками', anim: 'wArmCircles', sec: 60, hint: 'Полминуты вперёд, полминуты назад', half: 'Теперь назад' },
   { name: 'Наклоны в стороны', anim: 'wSideBend', sec: 60, hint: 'Руки на поясе, плавно, без рывков' },
   { name: 'Приседания без веса', anim: 'squat', reps: 10, hint: 'Спокойно, вполсилы' },
   { name: 'Отжимания от стены', anim: 'wallPush', reps: 10, hint: 'Тело прямое, грудь к стене' },
 ];
 
 export const COOL_MOVES: Move[] = [
-  { name: 'Растяжка бедра стоя', anim: 'sQuad', sec: 30, hint: 'По 15 секунд на каждую ногу, держись за стену' },
+  { name: 'Растяжка бедра стоя', anim: 'sQuad', sec: 30, hint: 'По 15 секунд на каждую ногу, держись за стену', half: 'Теперь другая нога' },
   { name: 'Наклон к ногам', anim: 'sHam', sec: 30, hint: 'Колени чуть согнуты, тянись без боли' },
   { name: 'Растяжка груди', anim: 'sChest', sec: 30, hint: 'Сцепи руки за спиной, плечи назад' },
   { name: 'Поза ребёнка', anim: 'sChild', sec: 30, hint: 'Таз к пяткам, руки вперёд, дыши' },

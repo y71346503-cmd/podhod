@@ -13,7 +13,7 @@ import { elapsedSec, extend, formatClock, remainingMs } from '../logic/timer';
 import { Athlete } from './Athlete';
 import { beep, keepAwake, letSleep, setVoice, speak, unlockAudio, unlockVoice, useNow, wakeSound } from './device';
 import { ExerciseSheet } from './ExerciseSheet';
-import { Icon, NumberInput, Sheet, Stepper, useLock } from './kit';
+import { Icon, Sheet, Stepper, useLock, WeightInput } from './kit';
 
 export const PAIN_TEXT = 'Острая боль, головокружение или боль в груди: остановись и скажи взрослому или врачу.';
 const EXERCISES: [string, string, string] = ['упражнение', 'упражнения', 'упражнений'];
@@ -143,6 +143,8 @@ export function Workout({ session }: { session: ActiveSession }) {
   // Таймеры считаются от времени окончания — после сна телефона остаток верный.
   const restLeft = s.phase === 'rest' && s.restEnd ? remainingMs(s.restEnd, now) : null;
   const moveLeft = move && s.warmEnd ? remainingMs(s.warmEnd, now) : null;
+  // Вторая половина движения: круги назад, другая нога.
+  const second = !!move?.half && !!move.sec && moveLeft != null && moveLeft <= move.sec * 500;
   const countdown = s.phase === 'hold' && s.holdStart && now < s.holdStart ? Math.ceil((s.holdStart - now) / 1000) : 0;
   const held = s.phase === 'hold' && s.holdStart ? elapsedSec(s.holdStart, now) : 0;
   const holdReached = s.phase === 'hold' && !!item && !countdown && held >= item.target;
@@ -153,12 +155,12 @@ export function Workout({ session }: { session: ActiveSession }) {
   const signal = restLeft === 0 || holdReached || turning;
 
   useEffect(() => {
-    const key = restLeft === 0 ? s.restEnd : moveLeft === 0 ? s.warmEnd : holdReached ? s.holdStart : null;
+    const key = restLeft === 0 ? s.restEnd : moveLeft === 0 ? s.warmEnd : holdReached ? s.holdStart : second && s.warmEnd ? -s.warmEnd : null;
     if (key != null && beeped.current !== key) {
       beeped.current = key;
       beep();
     }
-  }, [restLeft, moveLeft, holdReached, s.restEnd, s.warmEnd, s.holdStart]);
+  }, [restLeft, moveLeft, holdReached, second, s.restEnd, s.warmEnd, s.holdStart]);
 
   // Движение разминки по таймеру закончилось — следующее.
   useEffect(() => {
@@ -175,6 +177,7 @@ export function Workout({ session }: { session: ActiveSession }) {
     };
     if (move) {
       once(`mv-${s.phase}-${s.moveIdx ?? 0}`, `${move.name}. ${move.sec ? `${move.sec} ${plural(move.sec, SECS_ACC)}` : `${move.reps} раз`}.`);
+      if (second && moveLeft) once(`mv-${s.phase}-${s.moveIdx ?? 0}-half`, `${move.half}.`);
     } else if (s.phase === 'set' && item) {
       once(`set-${s.idx}-${s.setNo}`, sayTarget(exName(item.ex, item.step), item.target, item.hold, item.sets, s.setNo, perSide));
     } else if (s.phase === 'hold' && item && s.holdStart) {
@@ -191,7 +194,7 @@ export function Workout({ session }: { session: ActiveSession }) {
     } else if (s.phase === 'done' && s.endedAt) {
       once(`done-${s.endedAt}`, s.coolDone ? 'Заминка готова. До следующей тренировки!' : 'Тренировка готова. Отличная работа!');
     }
-  }, [s.phase, s.idx, s.setNo, s.moveIdx, s.holdStart, s.restEnd, s.endedAt, s.coolDone, move, item, countdown, holdReached, held, restLeft, side, perSide]);
+  }, [s.phase, s.idx, s.setNo, s.moveIdx, s.holdStart, s.restEnd, s.endedAt, s.coolDone, move, moveLeft, second, item, countdown, holdReached, held, restLeft, side, perSide]);
 
   function otherSide() {
     save({ ...s, side: 2, firstSide: held, holdStart: Date.now() + TURN_MS });
@@ -265,7 +268,7 @@ export function Workout({ session }: { session: ActiveSession }) {
       if (isHome(item.ex)) e.step = item.step;
       entries.push(e);
     }
-    e.sets.push({ reps, feel, ...(isGym(item.ex) && s.draftKg != null ? { kg: s.draftKg } : {}) });
+    e.sets.push({ reps, feel, ...(isGym(item.ex) && s.draftKg ? { kg: s.draftKg } : {}) });
     const base = { ...s, entries, draftReps: undefined };
     if (s.setNo + 1 < item.sets) startRest(base, { setNo: s.setNo + 1 });
     else nextExercise(base, true);
@@ -331,8 +334,8 @@ export function Workout({ session }: { session: ActiveSession }) {
           {cool ? 'Заминка' : 'Разминка'} · <span className="num">{i + 1} из {moves.length}</span>
         </p>
         <h1 className="ex-title center">{move.name}</h1>
-        <Athlete id={move.anim} label={move.name} />
-        <p className="sub center">{move.hint}</p>
+        <Athlete id={move.anim} label={move.name} back={second && move.anim === 'wArmCircles'} flip={second && move.anim === 'sQuad'} />
+        <p className="sub center" aria-live="polite">{second ? <strong>{move.half}</strong> : move.hint}</p>
         {move.sec ? (
           <div className="center-row">
             <Ring frac={(moveLeft ?? 0) / total} size={150}>
@@ -404,7 +407,7 @@ export function Workout({ session }: { session: ActiveSession }) {
     body = (
       <>
         <h1 className="ex-title center" style={{ fontSize: 24 }}>{name}</h1>
-        <Athlete id={exScheme(item.ex, item.step)} className="hold-anim" label={name} />
+        <Athlete id={exScheme(item.ex, item.step)} className="hold-anim" label={name} flip={side === 2} />
         <div className="center-row">
           <Ring frac={countdown ? 1 - countdown / ((turning ? TURN_MS : COUNTDOWN_MS) / 1000) : held / item.target}>
             <span className={`ring-num num${!countdown && held > 99 ? ' long' : ''}`}>{countdown || held}</span>
@@ -441,11 +444,7 @@ export function Workout({ session }: { session: ActiveSession }) {
           {isGym(item.ex) && (
             <div className="field">
               <span className="label">Вес, кг</span>
-              {s.draftKg != null ? (
-                <Stepper compact value={s.draftKg} step={0.5} max={300} onChange={(v) => save({ ...s, draftKg: v })} label="Вес" />
-              ) : (
-                <NumberInput decimal value={null} onChange={(v) => v != null && save({ ...s, draftKg: v })} placeholder="сколько кг" ariaLabel="Вес, кг" />
-              )}
+              <WeightInput value={s.draftKg ?? null} onChange={(v) => save({ ...s, draftKg: v })} />
             </div>
           )}
         </div>

@@ -74,7 +74,11 @@ export function ExerciseSheet({ ex, step, onClose }: { ex: ExId; step?: number; 
               <button
                 key={s.name}
                 className={`list-item plain ladder${view === i + 1 ? ' sel' : ''}`}
-                onClick={() => setView(i + 1)}
+                onClick={(e) => {
+                  setView(i + 1);
+                  // Анимация новой ступени наверху — показываем её сразу.
+                  e.currentTarget.closest('.sheet-body')?.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
                 aria-pressed={view === i + 1}
               >
                 <span className="ladder-n num">{i + 1}</span>

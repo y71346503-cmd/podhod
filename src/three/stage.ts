@@ -120,6 +120,7 @@ interface View {
   /** Чьи мышцы красные: обычно самого движения */
   hot: AnimId;
   animate: boolean;
+  back: boolean;
   thumb: boolean;
   yaw: number;
   t0: number;
@@ -336,7 +337,8 @@ function aim(info: Info, yaw: number, aspect: number) {
 function draw(v: View, now: number) {
   const anim = ANIMS[v.id];
   const peak = anim.mode === 'loop' ? 0 : 0.5;
-  const phase = v.animate ? (((now - v.t0) / 1000) % anim.sec) / anim.sec : v.thumb ? (THUMB_PHASE[v.id] ?? peak) : peak;
+  const at = (((now - v.t0) / 1000) % anim.sec) / anim.sec;
+  const phase = v.animate ? (v.back ? 1 - at : at) : v.thumb ? (THUMB_PHASE[v.id] ?? peak) : peak;
   const info = infoOf(v.id);
   applyTheme();
   const b = bodyAt(v.id, phase);
@@ -456,6 +458,8 @@ export interface MountOpts {
   /** Показать мышцы другого упражнения и с нужной стороны (вид спереди и сзади) */
   hot?: AnimId;
   yaw?: number;
+  /** Движение в обратную сторону */
+  back?: boolean;
   /** Двигаться по кругу; иначе пиковая поза */
   animate: boolean;
   /** Миниатюра в списке: крупно, без окружения */
@@ -471,7 +475,7 @@ export function mount(canvas: HTMLCanvasElement, o: MountOpts): { dispose(): voi
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   const info = infoOf(o.id);
-  const v: View = { canvas, ctx, id: o.id, hot: o.hot ?? o.id, animate: o.animate, thumb: !!o.thumb, yaw: o.yaw ?? info.yaw, t0: performance.now(), visible: true, w: 0, h: 0, dirty: true, resize: () => size(), onFail: o.onFail };
+  const v: View = { canvas, ctx, id: o.id, hot: o.hot ?? o.id, animate: o.animate, back: !!o.back, thumb: !!o.thumb, yaw: o.yaw ?? info.yaw, t0: performance.now(), visible: true, w: 0, h: 0, dirty: true, resize: () => size(), onFail: o.onFail };
   views.add(v);
 
   const size = () => {
@@ -522,7 +526,8 @@ export function mount(canvas: HTMLCanvasElement, o: MountOpts): { dispose(): voi
       }
     }
     if (drag.moved) {
-      v.yaw = drag.yaw + dx * 0.012;
+      // У зеркальной картинки (другой бок) стороны поменяны местами.
+      v.yaw = drag.yaw + dx * (canvas.classList.contains('flip') ? -0.012 : 0.012);
       v.dirty = true;
       kick();
     }

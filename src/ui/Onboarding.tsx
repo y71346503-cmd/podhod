@@ -253,7 +253,7 @@ function Steps({ initial }: { initial: Draft }) {
             <div className="list">
               {HOME_CODES.map((c: HomeCode) => (
                 <div className="list-item" key={c}>
-                  <span className="badge">{HOME[c].area}</span>
+                  <span className="badge" style={{ minWidth: 62, textAlign: 'center' }}>{HOME[c].area}</span>
                   <span className="grow title">{HOME[c].steps[steps[c] - 1].name}</span>
                   <span className="small num">{steps[c]}/{HOME[c].steps.length}</span>
                 </div>

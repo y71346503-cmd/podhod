@@ -3,6 +3,8 @@
   --bg: #f4f3ef;
   --surface: #ffffff;
   --surface-2: #ebe9e3;
+  /* Выбранное в переключателе: в обеих темах светлее соседей */
+  --picked: #ffffff;
   --text: #1a1d1b;
   --muted: #5f6661;
   --line: #dcd9d1;
@@ -23,6 +25,7 @@
     --bg: #121413;
     --surface: #1b1e1c;
     --surface-2: #262a27;
+    --picked: #454b47;
     --text: #edeeea;
     --muted: #a0a6a1;
     --line: #2f3430;
@@ -293,6 +296,7 @@ hr {
   appearance: none;
   border: 0;
   background: transparent;
+  color: var(--muted);
   min-height: 44px;
   border-radius: 10px;
   font-weight: 600;
@@ -300,7 +304,8 @@ hr {
 }
 
 .seg button[aria-pressed='true'] {
-  background: var(--surface);
+  color: var(--text);
+  background: var(--picked);
   box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
 }
 
@@ -399,6 +404,8 @@ textarea.input {
   text-align: center;
 }
 
+.input.big::placeholder { font-weight: 500; }
+
 .stepper {
   display: grid;
   grid-template-columns: 64px 1fr 64px;
@@ -442,9 +449,9 @@ textarea.input {
   grid-template-columns: 52px 1fr 52px;
 }
 
-.stepper.compact .value {
-  font-size: 30px;
-}
+.stepper button:disabled { opacity: 0.4; }
+.stepper .input { text-align: center; font-size: 21px; font-weight: 700; min-width: 0; }
+.stepper .input::placeholder { font-weight: 500; }
 
 .switch-row {
   display: flex;
@@ -1077,6 +1084,7 @@ ul.mistakes li::marker { color: var(--muted); }
 .log-mid { margin: auto 0; display: flex; flex-direction: column; gap: 14px; }
 .hold-line { text-align: center; font-weight: 650; font-size: 20px; min-height: 28px; }
 .athlete.hold-anim { width: min(56%, 30dvh); margin: 0 auto; }
+.athlete.flip { transform: scaleX(-1); }
 .athlete.compact { width: 78%; margin: 0 auto; }
 .athlete.next-anim { max-height: 23dvh; border-radius: 12px; }
 .next-card { flex-direction: column; align-items: stretch; gap: 6px; text-align: left; width: 100%; padding: 12px 14px; }

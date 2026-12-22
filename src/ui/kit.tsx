@@ -104,19 +104,33 @@ export function Stepper(props: {
   min?: number;
   max?: number;
   unit?: string;
-  compact?: boolean;
   label?: string;
 }) {
-  const { value, onChange, step = 1, min = 0, max = 999, unit, compact, label } = props;
+  const { value, onChange, step = 1, min = 0, max = 999, unit, label } = props;
   const set = (v: number) => onChange(Math.min(max, Math.max(min, Math.round(v * 10) / 10)));
+  // Крупный шаг идёт по круглым числам: из 23 вниз — 20, вверх — 25.
+  const down = step > 1 ? (Math.ceil(value / step) - 1) * step : value - step;
+  const up = step > 1 ? (Math.floor(value / step) + 1) * step : value + step;
   return (
-    <div className={`stepper${compact ? ' compact' : ''}`} role="group" aria-label={label}>
-      <button type="button" onClick={() => set(value - step)} aria-label="Меньше">−</button>
+    <div className="stepper" role="group" aria-label={label}>
+      <button type="button" onClick={() => set(down)} aria-label="Меньше">−</button>
       <div className="value num" aria-live="polite">
         {String(value).replace('.', ',')}
         {unit && <small>{unit}</small>}
       </div>
-      <button type="button" onClick={() => set(value + step)} aria-label="Больше">+</button>
+      <button type="button" onClick={() => set(up)} aria-label="Больше">+</button>
+    </div>
+  );
+}
+
+/** Вес в зале: можно набрать цифрами или подправить на полкило. */
+export function WeightInput({ value, onChange }: { value: number | null; onChange: (v: number | null) => void }) {
+  const set = (v: number) => onChange(Math.min(300, Math.max(0.5, Math.round(v * 100) / 100)));
+  return (
+    <div className="stepper compact" role="group" aria-label="Вес, кг">
+      <button type="button" disabled={value == null} onClick={() => set((value ?? 0) - 0.5)} aria-label="Меньше">−</button>
+      <NumberInput decimal max={300} value={value} onChange={onChange} placeholder="сколько кг" ariaLabel="Вес, кг" />
+      <button type="button" disabled={value == null} onClick={() => set((value ?? 0) + 0.5)} aria-label="Больше">+</button>
     </div>
   );
 }

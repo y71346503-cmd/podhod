@@ -95,7 +95,7 @@ export function Eat({ data, settings, now, onSettings }: { data: AppData; settin
         ) : (
           <p className="small">Пока нечего предложить. Добавь места или продукты ниже.</p>
         )}
-        <div className="row">
+        <div className="row" style={{ alignItems: 'stretch' }}>
           <button className="btn grow" onClick={() => setSheet('own')}>
             <Icon name="plus" size={20} /> Своё
           </button>
