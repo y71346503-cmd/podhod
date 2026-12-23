@@ -41,6 +41,7 @@ const day = (x: unknown) => str(x) && /^\d{4}-\d{2}-\d{2}$/.test(x) && !Number.i
 /** Скан: пять размеров и, если есть, очертания для 3D-фигуры. */
 const scan = (x: unknown) => {
   if (!isRow(x) || !PARTS.every((k) => num(x[k]) && (x[k] as number) > 0)) return false;
+  if (x.rough != null && !(Array.isArray(x.rough) && x.rough.every((k) => (PARTS as unknown[]).includes(k)))) return false;
   const b = x.body;
   const levels = (v: unknown) => Array.isArray(v) && v.length === LEVELS.length && v.every((n) => num(n) && n > 0);
   return b == null || (isRow(b) && num(b.h) && b.h > 0 && num(b.fore) && b.fore > 0 && levels(b.w) && levels(b.d));

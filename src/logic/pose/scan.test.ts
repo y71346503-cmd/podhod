@@ -1,7 +1,7 @@
 // Замеры по силуэту: рисуем «человека» из простых фигур, размеры которых известны, и проверяем, что вышли они же.
 import { describe, expect, it } from 'vitest';
 import type { Point } from './points';
-import { cmPerPx, LEVELS, measure, median, oval, poseHint, STAGE_SAY, STAGES, Stillness, Upright, widthsOf, type Shot, type Widths } from './scan';
+import { cmPerPx, LEVELS, measure, median, oval, poseHint, roughParts, Scanner, STAGE_SAY, STAGES, Stillness, Upright, widthsOf, type Shot, type Widths } from './scan';
 
 const W = 360;
 const H = 480;
@@ -21,7 +21,8 @@ interface Body {
 }
 type Seg = [number, number, number, number, number];
 
-function draw(b: Body, stage: 'open' | 'side'): Shot {
+/** cloth: футболка и широкие штаны закрывают просветы между руками, телом и ногами. */
+function draw(b: Body, stage: 'open' | 'side', cloth = false): Shot {
   const data = new Float32Array(W * H);
   const out = stage === 'open' ? 45 : 0;
   const leg = stage === 'side' ? 0 : 24;
@@ -35,6 +36,9 @@ function draw(b: Body, stage: 'open' | 'side'): Shot {
       segs.push([s * 11, 92, s * leg, 50, b.thigh], [s * leg, 50, s * leg, 6, b.calf]);
     }
   else segs.push([0, 92, 0, 6, 14]);
+  if (cloth && stage === 'open')
+    for (const s of [-1, 1])
+      for (let t = 0; t <= 1; t += 0.1) segs.push([0, 144 - 34 * t, s * (18 + 27 * (1 - t) * 0.8), 144 - 34 * t, 6], [0, 90 - 40 * t, s * (11 + 13 * t), 90 - 40 * t, b.thigh]);
   for (let j = 0; j < H; j++)
     for (let i = 0; i < W; i++) {
       const px = (i + 0.5 - W / 2) * CM;
@@ -114,8 +118,9 @@ describe('итог замера', () => {
     expect(measure({ ...s, side: s.side.slice(0, 2) }, TALL)).toBeNull();
   });
   it('числа округлены до половины сантиметра', () => {
-    const { body, ...five } = measure(shots(BODY), TALL)!;
+    const { body, rough, ...five } = measure(shots(BODY), TALL)!;
     expect(body).toBeDefined();
+    expect(rough).toBeUndefined();
     for (const v of Object.values(five)) expect(v * 2).toBe(Math.round(v * 2));
   });
 });
@@ -183,5 +188,108 @@ describe('поза перед снимком', () => {
   });
   it('на каждую позу есть слова', () => {
     for (const st of STAGES) expect(STAGE_SAY[st].length).toBeGreaterThan(10);
+  });
+});
+
+describe('в одежде', () => {
+  const w = widthsOf(draw(BODY, 'open', true), 'open', TALL)!;
+  it('просветы закрыты, а размеры всё равно есть и помечены как примерные', () => {
+    for (const k of ['arm', 'thigh'] as const) {
+      expect([k, w[k]?.rough]).toEqual([k, true]);
+      expect(w[k]!.cm / BODY[k]).toBeGreaterThan(0.7);
+      expect(w[k]!.cm / BODY[k]).toBeLessThan(1.5);
+    }
+  });
+  it('рукава не принимаем за грудь', () => {
+    expect(w.chest!.cm).toBeLessThan(BODY.chest * 1.25);
+  });
+  it('без одежды примерных нет', () => {
+    const open = Array.from({ length: 5 }, () => widthsOf(draw(BODY, 'open'), 'open', TALL)!);
+    expect(roughParts({ open, side: [] })).toEqual([]);
+    expect(roughParts({ open: [w, w, w, w], side: [] })).toEqual(expect.arrayContaining(['arm', 'thigh']));
+  });
+});
+
+describe('ход скана', () => {
+  const A = W / H;
+  const front = draw(BODY, 'open');
+  const dressed = draw(BODY, 'open', true);
+  const side = draw({ ...BODY, chest: 22 }, 'side');
+  const frame = (x: Shot) => ({ points: x.points, world: x.points, mask: x.mask });
+  /** Показываем кадры, пока поза не снята. Возвращает события, подсказки и шкалу. */
+  function run(sc: Scanner, x: Shot | null, n: number, t0: number, dt = 80, pitch = 0) {
+    const r = { events: [] as string[], hints: [] as (string | null)[], progress: [] as number[], t: t0 };
+    for (let i = 0; i < n; i++) {
+      const s = sc.step(x && frame(x), (r.t += dt), A, pitch);
+      if (s.event) r.events.push(s.event);
+      r.hints.push(s.hint);
+      r.progress.push(sc.progress);
+      if (s.event === 'stage' || s.event === 'done') break;
+    }
+    return r;
+  }
+  it('две позы — и готово, шкала идёт только вперёд от 0 до 1', () => {
+    const sc = new Scanner(TALL);
+    expect(sc.progress).toBe(0);
+    const a = run(sc, front, 40, 0);
+    expect(a.events).toEqual(['posed', 'stage']);
+    expect(a.t).toBeLessThan(2000);
+    expect(sc.progress).toBe(0.5);
+    const b = run(sc, side, 40, a.t);
+    expect(b.events).toEqual(['posed', 'done']);
+    expect(sc.progress).toBe(1);
+    const all = [...a.progress, ...b.progress];
+    expect(all.every((x, i) => !i || x >= all[i - 1])).toBe(true);
+    expect(new Set(all.map((x) => x.toFixed(2))).size).toBeGreaterThan(12);
+    expect(measure(sc.shots, TALL)).not.toBeNull();
+  });
+  it('в футболке и широких штанах скан не застревает', () => {
+    const sc = new Scanner(TALL);
+    const a = run(sc, dressed, 40, 0);
+    expect(a.events).toEqual(['posed', 'stage']);
+    run(sc, side, 40, a.t);
+    expect(measure(sc.shots, TALL)!.rough).toEqual(expect.arrayContaining(['arm', 'thigh']));
+  });
+  it('медленный телефон, 4 кадра в секунду: поза меньше трёх секунд', () => {
+    expect(run(new Scanner(TALL), front, 40, 0, 250).t).toBeLessThan(3000);
+  });
+  it('редкие плохие кадры не сбрасывают съёмку и не мигают подсказкой', () => {
+    const sc = new Scanner(TALL);
+    let t = 0;
+    const events: string[] = [];
+    const hints: string[] = [];
+    for (let i = 0; i < 40 && !events.includes('stage'); i++) {
+      const s = sc.step(i % 4 === 3 ? null : frame(front), (t += 80), A);
+      if (s.event) events.push(s.event);
+      if (s.hint) hints.push(s.hint);
+    }
+    expect(events).toEqual(['posed', 'stage']);
+    expect(hints).toEqual([]);
+  });
+  it('если снимать нельзя, всегда сказано почему', () => {
+    const dark: Shot = { ...front, mask: { ...front.mask, data: new Float32Array(W * H) } };
+    const cut: Shot = { ...front, mask: { ...front.mask, data: front.mask.data.map((v, i) => (i < W * 100 ? 1 : v)) } };
+    const cases: [Shot | null, number, RegExp][] = [[null, 0, /Не вижу тебя/], [dark, 0, /света/], [cut, 0, /макушку/], [side, 0, /лицом/], [front, 30, /ровнее/], [front, 90, /вертикально/]];
+    for (const [x, pitch, want] of cases) {
+      const r = run(new Scanner(TALL), x, 60, 0, 80, pitch);
+      expect(r.events).toEqual([]);
+      for (const h of r.hints) expect(h).toMatch(want);
+    }
+    const noMask = new Scanner(TALL);
+    const bare = { points: front.points, world: front.points };
+    expect(noMask.step(bare, 80, A).hint).toMatch(/настраиваюсь/);
+    expect(noMask.step(bare, 4000, A).hint).toMatch(/не отдаёт силуэт/);
+  });
+  it('стоит не точно боком: сначала просим довернуться, потом соглашаемся', () => {
+    const sc = new Scanner(TALL);
+    const a = run(sc, front, 40, 0);
+    const spread = (d: number): Shot => ({ mask: draw({ ...BODY, chest: 30 }, 'side').mask, points: side.points.map((p, i) => (i === 11 ? { ...p, x: p.x - d } : i === 12 ? { ...p, x: p.x + d } : p)) });
+    const half = spread(0.042);
+    const first = run(sc, half, 20, a.t);
+    expect(first.hints.every((h) => /боком/.test(h ?? ''))).toBe(true);
+    expect(run(sc, half, 80, first.t).events).toEqual(['posed', 'done']);
+    const sc2 = new Scanner(TALL);
+    const b = run(sc2, front, 40, 0);
+    expect(run(sc2, front, 100, b.t).events).toEqual([]);
   });
 });

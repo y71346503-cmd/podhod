@@ -159,7 +159,7 @@ export function CameraSet({ id, name, target, perSide, onDone, onCancel }: { id:
       <CameraBox
         video={cam.video}
         canvas={canvas}
-        state={cam.state}
+        state={cam.state} stuck={cam.stuck}
         aspect={cam.aspect}
         facing={facing}
         onFlip={flip}

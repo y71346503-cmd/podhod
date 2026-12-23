@@ -205,7 +205,7 @@ export function BodySheet({ settings, measures, onScan, onClose }: { settings: S
             ? PARTS.map((p) => (
                 <div className="row between" key={p}>
                   <span>{PART_RU[p]}</span>
-                  <span className="num nowrap">{cm(scan[p])} см</span>
+                  <span className="num nowrap">{scan.rough?.includes(p) ? '≈ ' : ''}{cm(scan[p])} см</span>
                 </div>
               ))
             : rows

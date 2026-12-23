@@ -34,7 +34,13 @@ export function measurePair(ms: Measure[], key: 'chest' | 'arm'): { was: number 
   return pair(ms.map((m) => m[key]));
 }
 /** То же по замерам камерой. */
-export const scanPair = (ms: Measure[], key: Part) => pair(ms.map((m) => m.scan?.[key]));
+export function scanPair(ms: Measure[], key: Part): { was: number | null; now: number; rough?: boolean } | null {
+  const vague = (m: Measure) => !!m.scan?.rough?.includes(key);
+  const last = ms.filter((m) => m.scan).at(-1);
+  // Примерное число с точным не сравниваем: разница была бы про одежду, а не про мышцы.
+  if (last?.scan && vague(last)) return { was: null, now: last.scan[key], rough: true };
+  return pair(ms.map((m) => (vague(m) ? null : m.scan?.[key])));
+}
 
 export interface ReportInput {
   today: YMD;
@@ -130,7 +136,7 @@ export function buildReport(r: ReportInput): string {
   const scans = r.measures.filter((m) => m.scan);
   if (scans.length) {
     out.push('Замеры камерой телефона (погрешность 2–3 см, рука расслаблена):');
-    for (const m of scans) out.push(`- ${formatShort(m.date)}: ${PARTS.map((k) => `${PART_RU[k].toLowerCase()} ${m.scan![k]}`).join(', ')} см`);
+    for (const m of scans) out.push(`- ${formatShort(m.date)}: ${PARTS.map((k) => `${PART_RU[k].toLowerCase()} ${m.scan!.rough?.includes(k) ? 'примерно ' : ''}${m.scan![k]}`).join(', ')} см`);
   }
   out.push('');
   out.push('Ступени по кодам:');

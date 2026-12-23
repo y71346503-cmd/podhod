@@ -1,7 +1,7 @@
 // Камера телефона и распознаватель вместе: разрешение, загрузка файлов, кадры, понятные ошибки.
 // Видео живёт только на экране: ни один кадр не сохраняется и не отправляется.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { openPose, poseSupported, type Frame, type PoseEngine } from './engine';
+import { forgetPose, openPose, poseSupported, type Frame, type PoseEngine } from './engine';
 
 export type CameraState = { s: 'off' } | { s: 'loading'; p: number } | { s: 'asking' } | { s: 'live' } | { s: 'error'; text: string };
 export type Facing = 'user' | 'environment';
@@ -20,6 +20,10 @@ function why(e: unknown): string {
 
 /** Высота картинки, которую смотрит распознаватель: крупнее ему не нужно, а телефон греется меньше. */
 const SIDE = 480;
+/** Столько ошибок распознавания подряд — это уже не случайность. */
+const FAILS = 8;
+/** Столько миллисекунд без новых кадров — видео встало. */
+const STUCK_MS = 4000;
 
 export interface Shown {
   /** Ширина кадра к высоте */
@@ -29,6 +33,8 @@ export interface Shown {
 export function useCamera(onFrame: (f: Frame | null, at: number, shown: Shown) => void, opts: { facing: Facing; mask?: boolean }) {
   const [state, setState] = useState<CameraState>({ s: 'off' });
   const [aspect, setAspect] = useState(3 / 4);
+  /** Камера включена, а кадры не идут: iPhone иногда ждёт касания, чтобы запустить видео. */
+  const [stuck, setStuck] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const cb = useRef(onFrame);
   const mask = useRef(!!opts.mask);
@@ -105,8 +111,21 @@ export function useCamera(onFrame: (f: Frame | null, at: number, shown: Shown) =
     v.srcObject = stream.current;
     const play = () => void v.play().catch(() => {});
     play();
-    const wake = () => document.visibilityState === 'visible' && play();
+    let fresh = performance.now();
+    let fails = 0;
+    const wake = () => {
+      if (document.visibilityState !== 'visible') return;
+      fresh = performance.now();
+      play();
+    };
     document.addEventListener('visibilitychange', wake);
+    document.addEventListener('pointerdown', play);
+    const watch = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      const late = performance.now() - fresh > STUCK_MS;
+      setStuck(late);
+      if (late) play();
+    }, 1000);
     const grab = document.createElement('canvas');
     const g = grab.getContext('2d', { alpha: false });
     let raf = 0;
@@ -127,7 +146,21 @@ export function useCamera(onFrame: (f: Frame | null, at: number, shown: Shown) =
         setAspect(w / h);
       }
       g.drawImage(v, 0, 0, w, h);
-      const f = eng.detect(grab, now, mask.current);
+      let f: Frame | null;
+      try {
+        f = eng.detect(grab, now, mask.current);
+        fails = 0;
+      } catch {
+        // Раньше такая ошибка просто повторялась на каждом кадре, а человек стоял и ждал.
+        if (++fails < FAILS) return;
+        engine.current = null;
+        forgetPose();
+        run.current++;
+        drop();
+        setState({ s: 'error', text: 'Распознавание сбилось. Попробуй ещё раз, а если не поможет, закрой приложение свайпом и открой снова.' });
+        return;
+      }
+      fresh = performance.now();
       // Редкая заминка видеокарты не должна замедлять весь счёт.
       cost += (Math.min(performance.now() - now, cost * 2 + 10) - cost) * 0.1;
       // Не чаще 15 раз в секунду и с передышкой: иначе кнопки начнут залипать, а телефон греться.
@@ -137,9 +170,12 @@ export function useCamera(onFrame: (f: Frame | null, at: number, shown: Shown) =
     raf = requestAnimationFrame(loop);
     return () => {
       cancelAnimationFrame(raf);
+      clearInterval(watch);
+      setStuck(false);
       document.removeEventListener('visibilitychange', wake);
+      document.removeEventListener('pointerdown', play);
     };
-  }, [live]);
+  }, [live, drop]);
 
-  return { video, state, start, stop, aspect };
+  return { video, state, start, stop, aspect, stuck };
 }

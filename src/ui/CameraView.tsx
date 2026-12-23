@@ -58,6 +58,8 @@ export function CameraBox(props: {
   video: Ref<HTMLVideoElement>;
   canvas: Ref<HTMLCanvasElement>;
   state: CameraState;
+  /** Видео встало */
+  stuck: boolean;
   aspect: number;
   facing: Facing;
   onFlip: () => void;
@@ -81,7 +83,7 @@ export function CameraBox(props: {
           <button className="cam-flip" onClick={props.onFlip} aria-label="Другая камера">
             <Icon name="flip" />
           </button>
-          {props.children}
+          {props.stuck ? <p className="cam-say" role="alert">Видео остановилось. Нажми на экран</p> : props.children}
         </>
       ) : (
         <div className="cam-off">

@@ -22,7 +22,6 @@ export const poseSupported = () =>
   typeof WebAssembly !== 'undefined' && WebAssembly.validate(SIMD) && typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
 
 let engine: Promise<PoseEngine> | null = null;
-let wantMask = false;
 
 async function build(progress?: (p: number) => void, signal?: AbortSignal): Promise<PoseEngine> {
   const [files, { PoseLandmarker }] = await Promise.all([cameraFiles(progress, signal), import('@mediapipe/tasks-vision')]);
@@ -44,6 +43,8 @@ async function build(progress?: (p: number) => void, signal?: AbortSignal): Prom
       },
     );
     let last = 0;
+    // У каждого распознавателя своя настройка: новый всегда начинает без силуэта.
+    let wantMask = false;
     return {
       detect(src, at, mask = false) {
         if (mask !== wantMask) {
@@ -70,6 +71,11 @@ async function build(progress?: (p: number) => void, signal?: AbortSignal): Prom
 }
 
 const copy = (p: { x: number; y: number; z: number; visibility?: number }): Point => ({ x: p.x, y: p.y, z: p.z, v: p.visibility ?? 1 });
+
+/** Распознаватель сломался: в следующий раз собрать заново. */
+export const forgetPose = () => {
+  engine = null;
+};
 
 /** Один распознаватель на всё приложение: собирать его заново долго. */
 export function openPose(progress?: (p: number) => void, signal?: AbortSignal): Promise<PoseEngine> {

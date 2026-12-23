@@ -1225,14 +1225,30 @@ ul.mistakes li::marker { color: var(--muted); }
 .btn.nowrap { white-space: nowrap; gap: 8px; padding-inline: 10px; }
 /* Скан тела: шторка на весь экран */
 .sheet.full { height: calc(100dvh - var(--safe-top)); max-height: none; border-radius: 0; }
-.sheet .cam { --cam-h: max(280px, calc(100dvh - 210px)); }
+.sheet .cam { --cam-h: max(280px, calc(100dvh - 260px)); }
 .cam-off .cues { margin: 0; }
 .cam-off .field { width: 100%; }
-.cam-count.scan { padding: 10px 14px 12px; gap: 8px; }
-.cam-count.scan span { font-size: calc(19px * var(--fs)); font-weight: 700; }
-.cam-dots { display: flex; gap: 5px; }
-.cam-dots i { width: 11px; height: 11px; border-radius: 50%; background: rgb(255 255 255 / 0.3); }
-.cam-dots i.on { background: #fff; }
+.cam-count.scan { padding: 6px 12px 8px; }
+.cam-count.scan b { font-size: clamp(48px, 15vw, 72px); }
+/* Шкала скана: по отрезку на позу. Под видео, чтобы не закрывать ноги, и крупно: смотрят с трёх метров. */
+.scan-bar { display: flex; gap: 6px; }
+.scan-bar > div { flex: 1; text-align: center; }
+.scan-bar .now span { color: var(--text); font-weight: 650; }
+.scan-bar div > i { display: block; height: 20px; margin-bottom: 4px; border-radius: 10px; background: var(--surface-2); overflow: hidden; }
+.scan-bar div > i > i { display: block; height: 100%; background: var(--text); transform-origin: left; transition: transform 0.25s linear; }
+.scan-say {
+  margin: 0;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--surface);
+  font-size: clamp(24px, 7.4vw, 34px);
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  text-wrap: balance;
+}
+.scan-say.go { background: var(--text); color: var(--bg); }
+@media (max-height: 740px) { .scan-pose { display: none; } }
 .btn.cam-btn { flex: none; width: 60px; padding: 0; }
 .h2-big { font-size: calc(24px * var(--fs)); }
 .h3-big { font-size: calc(19px * var(--fs)); }

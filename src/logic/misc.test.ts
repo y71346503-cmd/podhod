@@ -5,7 +5,8 @@ import { yerevanNow } from './dates';
 import { checkPlanCode, extractJson } from './planCode';
 import { isOpenAt, mapsUrl, openStatus, SEED_PLACES, SEED_PRODUCTS, suggest, suggestNow } from './places';
 import { averageProtein, eveningHint, proteinHeadline, proteinRange } from './protein';
-import { buildReport, CLAUDE_REQUEST } from './report';
+import type { Scan } from './pose/scan';
+import { buildReport, CLAUDE_REQUEST, scanPair, type Measure } from './report';
 import { initialState } from './program';
 import { extend, formatClock, remainingMs } from './timer';
 
@@ -225,6 +226,8 @@ describe('скан камерой в отчёте и копии', () => {
     expect(check([{ id: 1, date: '2026-12-30', chest: 95, arm: 30, scan: null }]).ok).toBe(true);
     expect(check([{ id: 1, date: '2026-12-30', chest: null, arm: null, scan: { chest: 99 } }]).ok).toBe(false);
     expect(check([{ id: 1, date: '2026-12-30', chest: null, arm: null, scan: 'x' }]).ok).toBe(false);
+    expect(check([{ id: 1, date: '2026-12-30', chest: null, arm: null, scan: { ...scan, rough: ['arm'] } }]).ok).toBe(true);
+    expect(check([{ id: 1, date: '2026-12-30', chest: null, arm: null, scan: { ...scan, rough: ['нос'] } }]).ok).toBe(false);
   });
 });
 
@@ -251,4 +254,17 @@ describe('копия данных', () => {
     expect(backupDue({ startDate: '2026-01-01', lastBackupAt: '2026-12-01' }, '2026-12-21')).toBe(false);
     expect(backupDue({ startDate: '2026-11-01', backupNagAfter: '2026-12-25' }, '2026-12-21')).toBe(false);
   });
+});
+
+it('примерный размер скана не сравнивается с точным', () => {
+  const scan = { shoulders: 54, chest: 99, arm: 30, thigh: 47, calf: 36 };
+  const m = (date: string, s: Partial<Scan>): Measure => ({ date, chest: null, arm: null, scan: { ...scan, ...s } });
+  const a = m('2026-11-01', {});
+  const loose = m('2026-12-01', { arm: 46, rough: ['arm'] });
+  const c = m('2026-12-23', { arm: 31, chest: 100 });
+  expect(scanPair([a, loose], 'arm')).toEqual({ was: null, now: 46, rough: true });
+  expect(scanPair([a, loose], 'chest')).toEqual({ was: 99, now: 99 });
+  expect(scanPair([a, loose, c], 'arm')).toEqual({ was: 30, now: 31 });
+  expect(scanPair([loose, c], 'arm')).toEqual({ was: null, now: 31 });
+  expect(scanPair([], 'arm')).toBeNull();
 });

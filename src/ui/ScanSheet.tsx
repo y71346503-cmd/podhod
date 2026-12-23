@@ -4,20 +4,26 @@ import { CAMERA_MB, cameraSaved } from '../camera/files';
 import { useCamera, type Facing, type Shown } from '../camera/useCamera';
 import { openPose, type Frame } from '../camera/engine';
 import { db, updateSettings, type Settings } from '../db/db';
-import { complete, linesOf, measure, PART_RU, PARTS, poseHint, SHOTS, STAGE_SAY, STAGES, Stillness, TILT_MAX, widthsOf, type Scan, type ScanResult, type Stage, type Widths } from '../logic/pose/scan';
+import { linesOf, measure, PART_RU, PARTS, Scanner, STAGE_RU, STAGE_SAY, STAGES, type Part, type Scan } from '../logic/pose/scan';
 import { scanPair, type Measure } from '../logic/report';
 import { CameraBox, drawBody, drawRulers } from './CameraView';
 import { beep, hush, keepAwake, letSleep, speak, unlockAudio, unlockVoice, watchTilt } from './device';
 import { Body3D, bodyShape } from './Body';
 import { NumberInput, Sheet, useLock } from './kit';
 
+/** Одну и ту же подсказку повторяем не чаще, новую говорим раньше */
 const SAY_MS = 5000;
+const NEW_MS = 2200;
 export const SCAN_NOTE = 'Камера может ошибиться на 2–3 см, а в свободной одежде и больше. Смотри на разницу между сканами за пару месяцев, а не на само число.';
 
 const cm = (n: number) => String(n).replace('.', ',');
-const empty = (): Record<Stage, Widths[]> => ({ open: [], side: [] });
+/** «Рука и бедро», «Рука, бедро и голень» */
+const partList = (ks: Part[]) => {
+  const xs = ks.map((k) => PART_RU[k].split(',')[0].toLowerCase());
+  return xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} и ${xs.at(-1)}`;
+};
 
-export function ScanRows({ measures, now }: { measures: Measure[]; now?: ScanResult }) {
+export function ScanRows({ measures, now }: { measures: Measure[]; now?: Scan }) {
   return (
     <div className="stack">
       {PARTS.map((k) => {
@@ -27,7 +33,7 @@ export function ScanRows({ measures, now }: { measures: Measure[]; now?: ScanRes
           <div className="row between" key={k}>
             <span>{PART_RU[k]}</span>
             <span className="num nowrap">
-              {p.was != null ? `${cm(p.was)} → ` : ''}
+              {p.was != null ? `${cm(p.was)} → ` : p.rough ? '≈ ' : ''}
               {cm(p.now)} см
             </span>
           </div>
@@ -43,16 +49,16 @@ export function ScanSheet({ settings, measures, today, onSaved, onClose }: { set
   const heightOk = height != null && height >= 120 && height <= 230;
   const [saved, setSaved] = useState(true);
   const [facing, setFacing] = useState<Facing>('user');
-  const [stage, setStage] = useState<Stage>('open');
-  const [taken, setTaken] = useState(0);
+  const [index, setIndex] = useState(0);
+  /** Сколько скана готово, 0…100 */
+  const [done, setDone] = useState(0);
   const [hint, setHint] = useState<string | null>(null);
   const [res, setRes] = useState<Scan | null>(null);
   const [failed, setFailed] = useState(false);
 
   const canvas = useRef<HTMLCanvasElement>(null);
-  const shots = useRef(empty());
-  const at = useRef({ stage: 0, saidAt: 0, done: false, begun: false });
-  const still = useRef(new Stillness());
+  const scanner = useRef<Scanner | null>(null);
+  const said = useRef({ at: 0, text: '' });
   const tilt = useRef<number | null>(null);
   const offTilt = useRef<() => void>(() => {});
 
@@ -70,63 +76,54 @@ export function ScanSheet({ settings, measures, today, onSaved, onClose }: { set
   }, []);
 
   const reset = useCallback(() => {
-    shots.current = empty();
-    at.current = { stage: 0, saidAt: 0, done: false, begun: false };
-    still.current.reset();
-    setStage('open');
-    setTaken(0);
+    scanner.current = null;
+    setIndex(0);
+    setDone(0);
     setHint(null);
     setRes(null);
     setFailed(false);
   }, []);
 
+  function say(text: string, now: number) {
+    said.current = { at: now, text };
+    speak(text);
+  }
+
   function onFrame(f: Frame | null, now: number, shown: Shown) {
-    const a = at.current;
-    if (a.done || height == null) return;
-    const st = STAGES[a.stage];
-    if (!a.begun) {
-      a.begun = true;
-      a.saidAt = now;
-      speak(STAGE_SAY[st]);
+    if (height == null || res) return;
+    if (!scanner.current) {
+      scanner.current = new Scanner(height);
+      say(STAGE_SAY.open, now);
     }
+    const sc = scanner.current;
+    if (sc.index >= STAGES.length) return;
     const pitch = tilt.current == null ? 0 : facing === 'user' ? tilt.current : -tilt.current;
-    const bad = Math.abs(pitch) > TILT_MAX ? 'Поставь телефон ровнее' : poseHint(f, st, shown.aspect);
-    drawBody(canvas.current, f, !bad);
-    setHint(bad);
-    if (bad || !f?.mask) {
-      still.current.reset();
-      if (bad && now - a.saidAt > SAY_MS) {
-        a.saidAt = now;
-        speak(bad);
-      }
-      return;
+    const step = sc.step(f, now, shown.aspect, pitch);
+    drawBody(canvas.current, f, !step.hint);
+    if (step.widths && f?.mask) {
+      const { w, h } = f.mask;
+      drawRulers(canvas.current, linesOf(step.widths).map(([p, q]) => [p[0] / w, p[1] / h, q[0] / w, q[1] / h]));
     }
-    if (!still.current.step(f.points, now)) return;
-    const w = widthsOf({ mask: f.mask, points: f.points, pitch }, st, height);
-    if (!complete(w, st)) return;
-    const { w: mw, h: mh } = f.mask;
-    drawRulers(canvas.current, linesOf(w).map(([p, q]) => [p[0] / mw, p[1] / mh, q[0] / mw, q[1] / mh]));
-    const list = shots.current[st];
-    list.push(w);
-    setTaken(list.length);
-    if (list.length < SHOTS) return;
+    setHint(step.hint);
+    setDone(Math.round(sc.progress * 100));
+    if (step.hint) {
+      const wait = now - said.current.at;
+      if (wait > SAY_MS || (wait > NEW_MS && step.hint !== said.current.text)) say(step.hint, now);
+    }
+    if (step.event === 'posed') say('Замри.', now);
+    if (step.event === 'stage') {
+      beep();
+      setIndex(sc.index);
+      say(STAGE_SAY[sc.stage], now);
+    }
+    if (step.event !== 'done') return;
     beep();
-    if (a.stage < STAGES.length - 1) {
-      a.stage++;
-      still.current.reset();
-      a.saidAt = now;
-      setStage(STAGES[a.stage]);
-      setTaken(0);
-      speak(STAGE_SAY[STAGES[a.stage]]);
-      return;
-    }
-    a.done = true;
-    const r = measure(shots.current, height);
+    const r = measure(sc.shots, height);
     cam.stop();
     letSleep();
     setRes(r);
     setFailed(!r);
-    speak(r ? 'Готово. Можно подойти.' : 'Не получилось измерить. Попробуй ещё раз.');
+    say(r ? 'Готово. Можно подойти.' : 'Не получилось измерить. Попробуй ещё раз.', now);
   }
 
   const cam = useCamera(onFrame, { facing, mask: true });
@@ -157,7 +154,7 @@ export function ScanSheet({ settings, measures, today, onSaved, onClose }: { set
     onSaved();
   }
 
-  const step = STAGES.indexOf(stage);
+  const stage = STAGES[Math.min(index, STAGES.length - 1)];
   return (
     <Sheet title="Скан камерой" onClose={onClose} full>
       {res ? (
@@ -167,6 +164,7 @@ export function ScanSheet({ settings, measures, today, onSaved, onClose }: { set
           <div className="card">
             <ScanRows measures={measures.filter((m) => m.date !== today)} now={res} />
           </div>
+          {res.rough && <p className="note">Примерно вышло: {partList(res.rough)}. Одежда широкая или закрыла просветы. Встань в облегающей, и числа станут точнее.</p>}
           <p className="note">{SCAN_NOTE}</p>
           <p className="small">Снимков нет: сохранятся только размеры.</p>
           <button className="btn primary big block" onClick={() => void lock(save)}>Сохранить</button>
@@ -183,6 +181,7 @@ export function ScanSheet({ settings, measures, today, onSaved, onClose }: { set
             video={cam.video}
             canvas={canvas}
             state={cam.state}
+            stuck={cam.stuck}
             aspect={cam.aspect}
             facing={facing}
             onFlip={flip}
@@ -211,16 +210,25 @@ export function ScanSheet({ settings, measures, today, onSaved, onClose }: { set
             }
           >
             <div className="cam-count scan">
-              <span>Поза {step + 1} из {STAGES.length}</span>
-              <div className="cam-dots" aria-hidden="true">
-                {Array.from({ length: SHOTS }, (_, i) => (
-                  <i key={i} className={i < taken ? 'on' : ''} />
+              <b className="num">{done}%</b>
+            </div>
+          </CameraBox>
+          {cam.state.s === 'live' && !cam.stuck && (
+            <>
+              <div className="scan-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={done} aria-label="Готово скана">
+                {STAGES.map((st, i) => (
+                  <div key={st} className={i === index ? 'now' : ''}>
+                    <i>
+                      <i style={{ transform: `scaleX(${Math.min(1, Math.max(0, (done / 100) * STAGES.length - i))})` }} />
+                    </i>
+                    <span className="small">{i < index ? `${STAGE_RU[st]}: готово` : STAGE_RU[st]}</span>
+                  </div>
                 ))}
               </div>
-            </div>
-            <p className={`cam-say${hint ? '' : ' hint'}`} role="status">{hint ?? 'Замри'}</p>
-          </CameraBox>
-          {cam.state.s === 'live' && <p className="center">{STAGE_SAY[stage]}</p>}
+              <p className={`scan-say${hint ? '' : ' go'}`} role="status">{hint ?? 'Замри, снимаю'}</p>
+              <p className="center small scan-pose">{STAGE_SAY[stage]}</p>
+            </>
+          )}
         </>
       )}
     </Sheet>
