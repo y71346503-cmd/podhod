@@ -1,7 +1,7 @@
 // Как тело может измениться от тренировок: только мышцы, без веса и жира. Это осторожная оценка, а не обещание.
 import type { Load } from './muscles';
 import { OWN } from './own';
-import type { Scan } from './pose/scan';
+import { PARTS, type Part, type Scan } from './pose/scan';
 import type { MuscleId } from './technique';
 
 export type MoveId = 'push' | 'pullup' | 'row' | 'squat' | 'lunge' | 'press' | 'abs';
@@ -91,23 +91,103 @@ const REF = { h: 169.8, shoulders: 54, chest: 100, arm: 30.5, thigh: 46.5, calf:
 /** Из ширины плеч у модели на суставы приходится столько, остальное — дельты. */
 const JOINTS = 0.705;
 
-const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+/** Сколько весила бы модель при своём росте, кг. */
+const REF_KG = 58;
+/** Из скольких уровней корпуса сделана форма. */
+const N = REF.w.length;
 
-/** heightCm нужен старым сканам: в них нет очертаний, только пять размеров. */
-export function shapeOf(s: Scan, heightCm: number): Shape {
-  const k = REF.h / (s.body?.h ?? heightCm);
-  const arm = clamp((s.arm * k) / REF.arm, 0.65, 1.5);
-  const chest = clamp((s.chest * k) / REF.chest, 0.7, 1.6);
-  const calf = clamp((s.calf * k) / REF.calf, 0.7, 1.4);
-  const body = s.body;
-  const level = (xs: number[] | undefined, ref: number[]) => ref.map((r, i) => (xs ? clamp((xs[i] * k) / r, 0.65, 1.8) : 1 + (chest - 1) * (i < 2 ? 1 : 0.8)));
-  return {
-    sh: clamp(((s.shoulders * k) / REF.shoulders - (1 - JOINTS) * arm) / JOINTS, 0.82, 1.25),
-    w: level(body?.w, REF.w),
-    d: level(body?.d, REF.d),
-    arm,
-    fore: body ? clamp((body.fore * k) / REF.fore, 0.7, 1.4) : 1 + (arm - 1) * 0.6,
-    thigh: clamp((s.thigh * k) / REF.thigh, 0.65, 1.5),
-    calf,
-  };
+const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+/** Мягкий предел: небольшие отличия остаются как есть, а чем дальше, тем труднее уйти. */
+const soft = (x: number, lim: number) => lim * Math.tanh(x / lim);
+/** То же, но совсем невозможному не верим: это ошибка камеры, а не человек. */
+const sane = (x: number, lim: number) => soft(x, lim) / (1 + (x / (2.2 * lim)) ** 6);
+
+/** Плавная линия, ближайшая к точкам: у тела нет ступенек между уровнями, а у ошибок камеры есть. k — насколько важна плавность. */
+export function smoothLine(v: number[], k: number): number[] {
+  // Минимум Σ(x − v)² + k·Σ(вторая разность x)²: система с положительной матрицей, хватает простого спуска Гаусса.
+  const n = v.length;
+  const M = v.map((_, i) => v.map((_, j) => (i === j ? 1 : 0)));
+  for (let i = 1; i < n - 1; i++)
+    for (const [a, x] of [[i - 1, 1], [i, -2], [i + 1, 1]] as const) for (const [b, y] of [[i - 1, 1], [i, -2], [i + 1, 1]] as const) M[a][b] += k * x * y;
+  const r = v.slice();
+  for (let i = 0; i < n; i++)
+    for (let j = i + 1; j < n; j++) {
+      const f = M[j][i] / M[i][i];
+      for (let c = i; c < n; c++) M[j][c] -= f * M[i][c];
+      r[j] -= f * r[i];
+    }
+  for (let i = n - 1; i >= 0; i--) {
+    for (let c = i + 1; c < n; c++) r[i] -= M[i][c] * r[c];
+    r[i] /= M[i][i];
+  }
+  return r;
+}
+
+/** Рост нужен старым сканам: в них нет очертаний. Вес подсказывает общее сложение. */
+interface Me {
+  heightCm?: number | null;
+  weightKg?: number;
+}
+
+/** Размеры, которым фигура не поверила, и сколько вышло по росту и весу, см. Их закрыла одежда или ошиблась камера. */
+export function guessed(s: Scan, me: Me = {}): Partial<Record<Part, number>> {
+  const f = shapeOf(s, me);
+  const k = REF.h / (s.body?.h ?? me.heightCm ?? REF.h);
+  const used = { chest: (f.w[0] + f.d[0]) / 2, arm: f.arm, thigh: f.thigh, calf: f.calf };
+  const out: Partial<Record<Part, number>> = {};
+  for (const p of Object.keys(used) as (keyof typeof used)[]) {
+    const cm = (used[p] * REF[p]) / k;
+    if (Math.abs(Math.log(s[p] / cm)) > 0.13) out[p] = Math.round(cm * 2) / 2;
+  }
+  return out;
+}
+
+/** Скан, который не стыдно показать: невозможные размеры заменены оценкой и помечены как примерные. */
+export function believable(s: Scan, me: Me = {}): Scan {
+  const g = guessed(s, me);
+  const rough = PARTS.filter((p) => s.rough?.includes(p) || g[p] != null);
+  return { ...s, ...g, ...(rough.length ? { rough } : {}) };
+}
+
+/**
+ * Размеры → форма. Камера ошибается, а одежда прибавляет, поэтому верим размерам не поровну:
+ * точным — почти полностью, тем, что закрыла одежда, — слегка. Недостающее берём из общего сложения:
+ * его задают рост с весом и точные размеры. Так фигура остаётся человеком при любом скане.
+ */
+export function shapeOf(s: Scan, me: Me = {}): Shape {
+  const h = s.body?.h ?? me.heightCm ?? REF.h;
+  const k = REF.h / h;
+  const ln = (cm: number, ref: number) => Math.log(clamp((cm * k) / ref, 0.4, 2.5));
+  const rough = (p: Part) => !!s.rough?.includes(p);
+  const dressed = !!s.rough?.length;
+
+  // Общее сложение: во сколько раз человек толще модели, логарифм.
+  const byKg = me.weightKg ? clamp(Math.log((me.weightKg / REF_KG) * k ** 3) / 2, -0.25, 0.4) : 0;
+  const votes: [number, number][] = [[byKg, me.weightKg ? 4 : 1]];
+  for (const p of ['chest', 'arm', 'thigh', 'calf'] as const) if (!rough(p)) votes.push([byKg + sane(ln(s[p], REF[p]) - byKg, me.weightKg ? 0.2 : 0.35), dressed ? 0.4 : 1]);
+  const build = votes.reduce((a, [x, w]) => a + x * w, 0) / votes.reduce((a, [, w]) => a + w, 0);
+
+  /** Размер, которому верим на trust, но не дальше lim от общего сложения. Одежда только прибавляет: если вышло меньше сложения, это правда. */
+  const near = (x: number, trust: number, lim: number) => build + sane((x - build) * (x < build ? Math.max(trust, 0.6) : trust), lim);
+  const limb = (p: 'arm' | 'thigh' | 'calf') => near(ln(s[p], REF[p]), rough(p) ? 0.12 : dressed ? 0.35 : 1, rough(p) ? 0.06 : dressed ? 0.12 : 0.24);
+  const arm = limb('arm');
+  const thigh = limb('thigh');
+  const calf = limb('calf');
+
+  const trust = dressed ? 0.35 : 1;
+  const level = (xs: number[] | undefined, ref: number[], lim: number) =>
+    smoothLine(ref.map((r, i) => near(xs ? ln(xs[i], r) : ln(s.chest, REF.chest) * (i < 2 ? 1 : 0.8), trust, lim)), dressed ? 3 : 0.6);
+  const w = level(s.body?.w, REF.w, dressed ? 0.12 : 0.24);
+  const d = level(s.body?.d, REF.d, dressed ? 0.16 : 0.34);
+
+  const joints = Math.log(clamp(((s.shoulders * k) / REF.shoulders - (1 - JOINTS) * Math.exp(arm)) / JOINTS, 0.6, 1.6));
+  // Плечи — это кости: от сложения зависят слабо.
+  const sh = build * 0.35 + sane(joints - build * 0.35, dressed ? 0.1 : 0.16);
+  // Грудная клетка не бывает шире плеч: иначе она врезалась бы в руки.
+  const over = Math.max(0, w[0] - sh - 0.1);
+  const W = w.map((x, i) => x - over * (1 - i / N) ** 2);
+
+  const fore = s.body && !dressed ? near(ln(s.body.fore, REF.fore), 1, 0.25) : build + (arm - build) * 0.6;
+  const e = Math.exp;
+  return { sh: e(sh), w: W.map(e), d: d.map(e), arm: e(arm), fore: e(fore), thigh: e(thigh), calf: e(calf) };
 }

@@ -4,11 +4,12 @@ import { CAMERA_MB, cameraSaved } from '../camera/files';
 import { useCamera, type Facing, type Shown } from '../camera/useCamera';
 import { openPose, type Frame } from '../camera/engine';
 import { db, updateSettings, type Settings } from '../db/db';
-import { linesOf, measure, PART_RU, PARTS, Scanner, STAGE_RU, STAGE_SAY, STAGES, type Part, type Scan } from '../logic/pose/scan';
+import { believable } from '../logic/future';
+import { linesOf, measure, PART_RU, PARTS, Scanner, STAGE_RU, STAGE_SAY, STAGES, type Scan } from '../logic/pose/scan';
 import { scanPair, type Measure } from '../logic/report';
 import { CameraBox, drawBody, drawRulers } from './CameraView';
 import { beep, hush, keepAwake, letSleep, speak, unlockAudio, unlockVoice, watchTilt } from './device';
-import { Body3D, bodyShape } from './Body';
+import { Body3D, bodyShape, RoughNote } from './Body';
 import { NumberInput, Sheet, useLock } from './kit';
 
 /** Одну и ту же подсказку повторяем не чаще, новую говорим раньше */
@@ -17,17 +18,12 @@ const NEW_MS = 2200;
 export const SCAN_NOTE = 'Камера может ошибиться на 2–3 см, а в свободной одежде и больше. Смотри на разницу между сканами за пару месяцев, а не на само число.';
 
 const cm = (n: number) => String(n).replace('.', ',');
-/** «Рука и бедро», «Рука, бедро и голень» */
-const partList = (ks: Part[]) => {
-  const xs = ks.map((k) => PART_RU[k].split(',')[0].toLowerCase());
-  return xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} и ${xs.at(-1)}`;
-};
-
-export function ScanRows({ measures, now }: { measures: Measure[]; now?: Scan }) {
+export function ScanRows({ settings, measures, now }: { settings: Settings; measures: Measure[]; now?: Scan }) {
+  const all = (now ? [...measures, { date: '', scan: now }] : measures).map((m) => (m.scan ? { ...m, scan: believable(m.scan, settings) } : m));
   return (
     <div className="stack">
       {PARTS.map((k) => {
-        const p = scanPair(now ? [...measures, { date: '', scan: now }] : measures, k);
+        const p = scanPair(all, k);
         if (!p) return null;
         return (
           <div className="row between" key={k}>
@@ -162,9 +158,9 @@ export function ScanSheet({ settings, measures, today, onSaved, onClose }: { set
           <Body3D shape={bodyShape(res, { ...settings, heightCm: height })} label="Твоя фигура по скану" />
           <p className="small center">Фигура собрана по твоим размерам. Её можно покрутить пальцем.</p>
           <div className="card">
-            <ScanRows measures={measures.filter((m) => m.date !== today)} now={res} />
+            <ScanRows settings={{ ...settings, heightCm: height }} measures={measures.filter((m) => m.date !== today)} now={res} />
           </div>
-          {res.rough && <p className="note">Примерно вышло: {partList(res.rough)}. Одежда широкая или закрыла просветы. Встань в облегающей, и числа станут точнее.</p>}
+          <RoughNote scan={believable(res, { ...settings, heightCm: height })} />
           <p className="note">{SCAN_NOTE}</p>
           <p className="small">Снимков нет: сохранятся только размеры.</p>
           <button className="btn primary big block" onClick={() => void lock(save)}>Сохранить</button>

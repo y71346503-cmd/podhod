@@ -1287,6 +1287,9 @@ ul.mistakes li::marker { color: var(--muted); }
 .body-open { appearance: none; border: 0; padding: 0; background: none; width: 100%; border-radius: 16px; cursor: pointer; }
 .body-open .body3d { height: clamp(220px, 34dvh, 340px); }
 /* По бокам от фигуры пусто: там и стоят кнопки «крупнее». */
+/* Крупный текст: числа уходят на свою строку, но остаются справа */
+.grow-row { column-gap: 12px; row-gap: 0; }
+.grow-row .num { margin-left: auto; }
 .body-side { position: absolute; top: 16px; left: calc(var(--gutter) + 8px); display: flex; flex-direction: column; gap: 6px; }
 .body-side .btn { background: var(--surface); }
 .body-side .btn[aria-pressed='true'] { background: var(--text); }

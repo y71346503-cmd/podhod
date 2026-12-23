@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Settings } from '../db/db';
 import { formatShort } from '../logic/dates';
-import { MONTHS, MOVE_IDS, MOVES, PROGRAM, progress, range, shapeOf, yearGrowth, type MoveId, type Shape } from '../logic/future';
+import { believable, MONTHS, MOVE_IDS, MOVES, PROGRAM, progress, range, shapeOf, yearGrowth, type MoveId, type Shape } from '../logic/future';
 import type { Load } from '../logic/muscles';
 import { PART_RU, PARTS, type Part, type Scan } from '../logic/pose/scan';
 import type { Measure } from '../logic/report';
@@ -16,9 +16,7 @@ export type Ratios = Record<Part, number>;
 
 const reduceMotion = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const cm = (n: number) => String(n).replace('.', ',');
-/** Рост нужен только старым сканам без очертаний. */
-const USUAL = 170;
-export const bodyShape = (scan: Scan, settings: Settings) => shapeOf(scan, settings.heightCm ?? USUAL);
+export const bodyShape = (scan: Scan, settings: Settings) => shapeOf(scan, settings);
 
 /** Фигура человека: поворачивается пальцем. k — доля годового прироста мышц. */
 type Focus = 'all' | 'top' | 'legs';
@@ -88,6 +86,17 @@ export function Body3D({ shape, grow, k = 0, focus = 'all', label, still, onRead
 
 const when = (m: number) => (m === 0 ? 'Сейчас' : m === 1 ? 'Через месяц' : m === 12 ? 'Через год' : `Через ${m} ${plural(m, ['месяц', 'месяца', 'месяцев'])}`);
 
+/** «Рука и бедро», «Рука, бедро и голень» */
+const partList = (ks: Part[]) => {
+  const xs = ks.map((k) => PART_RU[k].split(',')[0]).map((x, i) => (i ? x.toLowerCase() : x));
+  return xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} и ${xs.at(-1)}`;
+};
+/** Почему у части размеров стоит «≈». */
+export function RoughNote({ scan }: { scan: Scan }) {
+  if (!scan.rough?.length) return null;
+  return <p className="note">{partList(scan.rough)}: примерно. Камере помешала одежда, или она ошиблась, поэтому я учёл твои рост и вес. Точнее будет скан в облегающей одежде.</p>;
+}
+
 const FOCUS: [Focus, string][] = [['all', 'Всё'], ['top', 'Верх'], ['legs', 'Ноги']];
 
 export function BodySheet({ settings, measures, onScan, onClose }: { settings: Settings; measures: Measure[]; onScan: () => void; onClose: () => void }) {
@@ -109,6 +118,8 @@ export function BodySheet({ settings, measures, onScan, onClose }: { settings: S
   const played = useRef(false);
 
   const shape = useMemo(() => (scan ? bodyShape(scan, settings) : undefined), [scan, settings]);
+  /** Размеры для списка: рукав вместо руки здесь уже поправлен. */
+  const sizes = useMemo(() => (scan ? believable(scan, settings) : undefined), [scan, settings]);
   const grow = useMemo(() => yearGrowth(moves, perWeek), [moves, perWeek]);
   const m = Math.round(month);
   const latest = newest && !flat;
@@ -134,7 +145,8 @@ export function BodySheet({ settings, measures, onScan, onClose }: { settings: S
     setMoves((all) => (all.includes(id) ? all.filter((x) => x !== id) : [...all, id]));
   }
 
-  const rows = scan && ratio ? PARTS.map((p) => ({ p, now: scan[p], next: range(scan[p], ratio[p], m) })) : [];
+  const about = (p: Part) => (sizes?.rough?.includes(p) ? '≈ ' : '');
+  const rows = sizes && ratio ? PARTS.map((p) => ({ p, now: sizes[p], next: range(sizes[p], ratio[p], m) })) : [];
   const same = rows.filter((r) => !r.next).map((r) => PART_RU[r.p].split(',')[0].toLowerCase());
   const isProgram = moves.length === PROGRAM.length && PROGRAM.every((x) => moves.includes(x));
 
@@ -199,26 +211,27 @@ export function BodySheet({ settings, measures, onScan, onClose }: { settings: S
         </div>
       )}
 
-      {scan && (
+      {sizes && (
         <div className="card">
           {rows.length === 0 || !latest || m === 0
             ? PARTS.map((p) => (
                 <div className="row between" key={p}>
                   <span>{PART_RU[p]}</span>
-                  <span className="num nowrap">{scan.rough?.includes(p) ? '≈ ' : ''}{cm(scan[p])} см</span>
+                  <span className="num nowrap">{about(p)}{cm(sizes[p])} см</span>
                 </div>
               ))
             : rows
                 .filter((r) => r.next)
                 .map(({ p, now, next }) => (
-                  <div className="row between" key={p}>
+                  <div className="row between wrap grow-row" key={p}>
                     <span>{PART_RU[p]}</span>
                     <span className="num nowrap">
-                      {cm(now)} → <b>{cm(next![0])}–{cm(next![1])}</b> см
+                      {about(p)}{cm(now)} → <b>{cm(next![0])}–{cm(next![1])}</b> см
                     </span>
                   </div>
                 ))}
           {latest && m > 0 && same.length > 0 && <p className="small">Почти не изменится: {same.join(', ')}.</p>}
+          <RoughNote scan={sizes} />
         </div>
       )}
       {latest && (

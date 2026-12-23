@@ -164,8 +164,9 @@ float fa = vSkin.z * 12.0;
 float fFade = (1.0 - smoothstep(0.6, 1.9, fwidth(fa))) * belly * smoothstep(0.05, 0.35, vSkin.w);
 float fLine = ${skin ? '0.0' : '0.6 * sin(fa) + 0.4 * sin(fa * 2.3 + 1.7)'};
 body *= 1.0 + 0.045 * fLine * fFade;
-body *= 1.0 - ${(0.3 * relief).toFixed(3)} * crease;
-body *= mix(vec3(0.5, 0.42, 0.44), vec3(1.0), ${skin ? '0.7 + 0.3 * ' : ''}smoothstep(0.15, 0.95, vSkin.y));
+${skin ? 'float bare = 1.0 - smoothstep(1.0, 1.5, -vCloth);' : ''}
+body *= 1.0 - ${(0.3 * relief).toFixed(3)} * crease${skin ? ' * bare' : ''};
+body *= mix(vec3(0.5, 0.42, 0.44), vec3(1.0), ${skin ? '1.0 - 0.3 * bare * (1.0 - smoothstep(0.15, 0.95, vSkin.y))' : 'smoothstep(0.15, 0.95, vSkin.y)'});
 ${skin ? SHORTS : ''}
 diffuseColor.rgb = body;`,
       )

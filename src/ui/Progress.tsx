@@ -168,7 +168,7 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
             <button className="btn block" onClick={() => setSheet('body')}>
               Что изменят тренировки
             </button>
-            <ScanRows measures={measures} />
+            <ScanRows settings={settings} measures={measures} />
             <p className="small">{SCAN_NOTE}</p>
           </>
         ) : (
@@ -276,7 +276,7 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
         <TestSheet initial={sheet.test} today={today} hasBar={settings.hasBar} onClose={() => setSheet(null)} />
       )}
       {sheet && typeof sheet === 'object' && 'measure' in sheet && (
-        <MeasureSheet initial={sheet.measure} today={today} all={measures} onClose={() => setSheet(null)} />
+        <MeasureSheet settings={settings} initial={sheet.measure} today={today} all={measures} onClose={() => setSheet(null)} />
       )}
       {sheet === 'scan' && <ScanSheet settings={settings} measures={measures} today={today} onSaved={() => setSheet('body')} onClose={() => setSheet(null)} />}
       {sheet === 'body' && <BodySheet settings={settings} measures={measures} onScan={() => setSheet('scan')} onClose={() => setSheet(null)} />}
@@ -461,7 +461,7 @@ function TestSheet({ initial, today, hasBar, onClose }: { initial: StrengthTest 
 }
 
 // ---------- Замеры ----------
-function MeasureSheet({ initial, today, all, onClose }: { initial: Measure | null; today: string; all: Measure[]; onClose: () => void }) {
+function MeasureSheet({ settings, initial, today, all, onClose }: { settings: Settings; initial: Measure | null; today: string; all: Measure[]; onClose: () => void }) {
   const toast = useToast();
   const lock = useLock();
   const remove = useRemove(db.measures, onClose);
@@ -507,7 +507,7 @@ function MeasureSheet({ initial, today, all, onClose }: { initial: Measure | nul
         {initial?.scan && (
           <div className="card">
             <p className="label">Скан камерой в этот день</p>
-            <ScanRows measures={[initial]} />
+            <ScanRows settings={settings} measures={[initial]} />
             {initial.chest != null || initial.arm != null ? (
               <button className="btn quiet" onClick={() => void lock(dropScan)}>Удалить только скан</button>
             ) : null}

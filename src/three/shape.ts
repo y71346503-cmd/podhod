@@ -34,11 +34,24 @@ const THICK: Record<MuscleId, number> = {
   calves: 2,
 };
 
+/** Чей рост виден сквозь шорты. */
+const UNDER: MuscleId[] = ['glutes', 'quads', 'hamstrings'];
+
 /** Где над коленом кончаются шорты, единицы скелета. */
 const HEM = 9;
 
+/** Сколько мышечного рельефа видно под кожей у человека обычного сложения. */
+const RELIEF = 0.35;
+
 /** Насколько подробна голова манекена: чем больше, тем заметнее нос и подбородок. */
-const FACE = 60;
+const FACE = 24;
+
+/** Сила одного шага сглаживания, 0…1. */
+const SMOOTH = 0.9;
+/** Насколько широк плавный переход от корпуса к руке и ноге, шагов по сетке. */
+const BLEND = 24;
+/** Дальше этого от оси руки или ноги точка уже не её: половина толщины, единицы скелета. */
+const REACH = 5;
 
 /** Рост модели от пола до макушки, единицы скелета. */
 export const TALL = 94.3;
@@ -56,6 +69,20 @@ function along(knots: readonly (readonly [number, number])[], t: number): number
     }
   return knots[knots.length - 1][1];
 }
+/** Кривая через узлы без ступенек: в узле наклон общий с обеих сторон. У along он там нулевой, и на животе выходили бы «валики». */
+function curve(knots: readonly (readonly [number, number])[], t: number): number {
+  const n = knots.length;
+  if (t <= knots[0][0]) return knots[0][1];
+  if (t >= knots[n - 1][0]) return knots[n - 1][1];
+  let i = 1;
+  while (t > knots[i][0]) i++;
+  const tilt = (j: number) => (j <= 0 || j >= n - 1 ? 0 : (knots[j + 1][1] - knots[j - 1][1]) / (knots[j + 1][0] - knots[j - 1][0]));
+  const [a, x] = knots[i - 1];
+  const [b, y] = knots[i];
+  const h = b - a;
+  const u = (t - a) / h;
+  return x * (1 + 2 * u) * (1 - u) ** 2 + y * u * u * (3 - 2 * u) + h * (tilt(i - 1) * u * (1 - u) ** 2 - tilt(i) * u * u * (1 - u));
+}
 /** Часть отклонения от единицы. */
 const some = (s: number, k: number) => 1 + (s - 1) * k;
 
@@ -66,7 +93,7 @@ export interface BodyMesh {
   grow: Float32Array<ArrayBuffer>;
   /** Насколько мышца в этом месте прибавит, 0…1: для красного оттенка */
   heat: Float32Array<ArrayBuffer>;
-  /** Шорты: больше нуля — ткань, меньше — тело, ноль — край */
+  /** Шорты: больше нуля — ткань, меньше — тело, ноль — край. От −1 до −2 — гладкие места, голова и подмышки: там не нужны бороздки мышц */
   cloth: Float32Array<ArrayBuffer>;
 }
 
@@ -88,6 +115,8 @@ export class Sculptor {
   private side: Int8Array;
   /** Где кожа смягчает рельеф: кисти, стопы и лицо остаются как есть */
   private soft: Float32Array;
+  /** То же с плавными переходами, а fold — подмышки и пах, где встречаются движения корпуса, руки и ноги */
+  private zone: Record<'arm' | 'leg' | 'head' | 'fold', Float32Array>;
   private belly: Float32Array;
   private group: Int8Array;
 
@@ -168,6 +197,9 @@ export class Sculptor {
       this.head[w] = clamp(ch / (HEAD - PELVIS));
       this.soft[w] = clamp(1 - hand * 1.5) * clamp(1 - this.foot[w] * 1.3);
     }
+    // Где кончается корпус и начинается рука, у мышц решено резко. Для размеров переход должен быть плавным, иначе будут складки.
+    const [A, G, H] = [this.arm, this.leg, this.head].map((x) => this.blur(x as Float32Array<ArrayBuffer>, 1, BLEND));
+    this.zone = { arm: A, leg: G, head: H, fold: A.map((v, w) => smooth(clamp(Math.max(4 * v * (1 - v), 4 * G[w] * (1 - G[w])) * 1.6))) };
     for (let i = 0; i < n; i++) {
       const g = a.paint[i * 4 + 1] - 1;
       if (g < 0) continue;
@@ -186,13 +218,14 @@ export class Sculptor {
     let next = x.slice();
     const { from, near, m } = this;
     // Где маска ноль, точка стоит на месте — её и не считаем.
-    const live: number[] = [];
-    for (let i = 0; i < m; i++) if (!mask || mask[i] > 0.002) live.push(i);
+    const live = Uint32Array.from({ length: m }, (_, i) => i).filter((i) => !mask || mask[i] > 0.002);
+    const L = live.length;
     for (let r = 0; r < times; r++) {
-      for (const i of live) {
+      for (let j = 0; j < L; j++) {
+        const i = live[j];
         const a = from[i];
         const b = from[i + 1];
-        const k = (mask ? mask[i] : 1) * 0.7;
+        const k = (mask ? mask[i] : 1) * SMOOTH;
         const h = k / (b - a);
         if (size === 1) {
           let s = 0;
@@ -220,9 +253,9 @@ export class Sculptor {
   }
 
   /** «Кожа»: рельеф мягче, а толщина та же. Потерянное при сглаживании сглаживаем отдельно и возвращаем. */
-  private skin(p: Float32Array<ArrayBuffer>, mask: Float32Array): Float32Array<ArrayBuffer> {
-    const q = this.blur(p, 3, 24, mask);
-    const lost = this.blur(p.map((v, i) => v - q[i]), 3, 24);
+  private skin(p: Float32Array<ArrayBuffer>, mask: Float32Array, times = 24): Float32Array<ArrayBuffer> {
+    const q = this.blur(p, 3, times, mask);
+    const lost = this.blur(p.map((v, i) => v - q[i]), 3, times, mask);
     return q.map((v, i) => v + lost[i] * mask[Math.floor(i / 3)]);
   }
 
@@ -310,6 +343,18 @@ export class Sculptor {
     return n;
   }
 
+  /** Под челюстью у мышц карман с дыркой. Его дно смотрит вверх — поднимаем дно внутрь головы, и шея сходится с подбородком. */
+  private throat(p: Float32Array<ArrayBuffer>, b: Body3) {
+    const n = this.normals(p);
+    let up = new Float32Array(this.m);
+    for (let i = 0; i < this.m; i++) {
+      const [x, y, z] = [p[i * 3] - b.neck[0], p[i * 3 + 1] - b.neck[1], p[i * 3 + 2] - b.neck[2]];
+      up[i] = this.head[i] > 0.4 && Math.abs(x) < 4 && z > -1 ? smooth(clamp(n[i * 3 + 1] * 2)) * clamp(2 - Math.abs(y - 2.6)) : 0;
+    }
+    up = this.blur(up, 1, 6);
+    for (let i = 0; i < this.m; i++) p[i * 3 + 1] += 2.4 * up[i];
+  }
+
   private normals(p: Float32Array): Float32Array {
     const out = new Float32Array(p.length);
     const T = this.tri;
@@ -367,20 +412,23 @@ export class Sculptor {
     return { p, n: nr };
   }
 
-  private base: { M: Float32Array; soft: Float32Array<ArrayBuffer>; n: Float32Array; flat: Float32Array; face: Float32Array; faceN: Float32Array } | null = null;
+  private base: { M: Float32Array; soft: Float32Array<ArrayBuffer>; /** Совсем гладкая: по ней считаем сдвиги, чтобы рельеф не раздувался вместе с телом */ big: Float32Array<ArrayBuffer>; n: Float32Array; flat: Float32Array; face: Float32Array; faceN: Float32Array; neck: Float32Array } | null = null;
 
   /** Модель в этой позе, сглаженная «кожей». Поза одна и та же, поэтому считаем её один раз. */
-  private ready(M: Float32Array, skin: number) {
+  private ready(M: Float32Array, b: Body3, skin: number) {
     if (this.base && this.base.M.every((v, i) => Math.abs(v - M[i]) < 1e-5)) return this.base;
     const { p, n } = this.posed(M);
     const mask = this.soft.map((v) => v * skin);
     const soft = skin ? this.skin(p, mask) : p;
-    const face = this.head.map((v) => (skin ? smooth(clamp((v - 0.72) / 0.25)) : 0));
+    // Голова переходит в шею плавно: у мышц под челюстью граница резкая, и там торчали бы края.
+    const face = this.blur(Float32Array.from(this.head, (v) => (skin ? smooth(clamp((v - 0.72) / 0.25)) : 0)), 1, 20).map((v) => smooth(clamp(v * 1.04 - 0.02)));
+    const neck = face.map((f) => Math.min(1, 6 * f * (1 - f)));
     const faceN = this.face(soft, face);
-    return (this.base = { M: M.slice(), soft, n, flat: this.normals(p), face, faceN });
+    if (skin) this.throat(soft, b);
+    return (this.base = { M: M.slice(), soft, big: this.skin(soft, mask, 40), n, flat: this.normals(p), face, faceN, neck });
   }
 
-  private last: { key: string; p: Float32Array<ArrayBuffer>; n: Float32Array; pos: BodyMesh['pos']; nrm: BodyMesh['nrm']; cloth: BodyMesh['cloth'] } | null = null;
+  private last: { key: string; p: Float32Array<ArrayBuffer>; n: Float32Array; /** Где ткань, 0…1 */ on: Float32Array; pos: BodyMesh['pos']; nrm: BodyMesh['nrm']; cloth: BodyMesh['cloth'] } | null = null;
 
   /**
    * Вылепить тело: b — суставы в этой позе, s — размеры человека, grow — прирост толщины каждой мышцы (0,1 — на десятую).
@@ -399,6 +447,8 @@ export class Sculptor {
       for (let i = 0; i < m; i++) {
         const k = this.group[i];
         if (k < 0 || !g[k]) continue;
+        // Под шортами видно только ноги и ягодицы: нижний пресс там не показываем.
+        if (f.on[i] > 0.2 && !UNDER.includes(GROUPS[k])) continue;
         amp[i] = g[k] * this.belly[i];
         heat[i] = ((grow[GROUPS[k]] ?? 0) / most) * Math.min(1, this.belly[i] * 1.6);
       }
@@ -419,9 +469,16 @@ export class Sculptor {
   private form(M: Float32Array, b: Body3, s: Shape, skin: number) {
     const key = JSON.stringify([s, skin, b.hip, b.el, b.kn]);
     if (this.last?.key === key) return this.last;
-    const base = this.ready(M, skin);
+    const base = this.ready(M, b, skin);
     const { m } = this;
+    const big = base.big;
+    // Модель — атлет без кожи, а человек глаже. У худого мышцы заметнее, у плотного — почти не видны.
+    const relief = 1 - skin * (1 - clamp(RELIEF - 0.8 * Math.log((s.d[1] + s.d[2] + s.d[3]) / 3), 0.12, 0.5));
     const p = base.soft.slice();
+    for (let i = 0; i < m; i++) {
+      const k = (1 - relief) * this.soft[i] * (1 - base.face[i]);
+      for (let o = i * 3; o < i * 3 + 3; o++) p[o] += (big[o] - p[o]) * k;
+    }
     const top = b.sh[0][1];
     const low = b.hj[0][1];
     const trunk = (v: number[], shoulder: number, neck: number): [number, number][] => [[-0.3, neck], [-0.08, some(shoulder, 0.75)], [0.08, shoulder], ...LEVELS.map((t, i): [number, number] => [t, v[i]])];
@@ -432,52 +489,83 @@ export class Sculptor {
     const hipW = s.w[s.w.length - 1];
     const el = (s.arm + s.fore) / 2;
     const kn = (s.thigh + s.calf) / 2;
-    const UP = [[-0.1, s.arm], [0.75, s.arm], [1, some(el, 0.7)]] as const;
+    const UP = [[-0.1, some(s.arm, 0.9)], [0.3, s.arm], [0.75, s.arm], [1, some(el, 0.7)]] as const;
     const FORE = [[0, some(el, 0.7)], [0.25, s.fore], [0.5, s.fore], [1, some(s.fore, 0.55)], [1.25, 1]] as const;
     const THIGH = [[-0.1, (hipW + s.thigh) / 2], [0.35, s.thigh], [0.6, s.thigh], [1, some(kn, 0.6)]] as const;
     const SHIN = [[0, some(kn, 0.6)], [0.22, s.calf], [0.45, s.calf], [1, some(s.calf, 0.4)]] as const;
+    // Плечо отходит в сторону и за широкими плечами, и за широкой грудью: рука не должна утонуть в боку.
+    const half = Math.abs(b.sh[0][0] - b.hip[0]);
+    const chestOut = half * 0.8 * (s.w[0] - 1);
+    const armOut = Math.max(half * (s.sh - 1), (half * (s.sh - 1) + chestOut) / 2);
+    // У широкого в поясе руки висят чуть дальше от тела.
+    const swing = clamp(half * 0.7 * (Math.max(s.w[2], s.w[3], hipW) - 1) - armOut, 0, 4);
     const out = [0, 0, 0];
     /** Отодвинуть точку от оси A → B: чем дальше точка от оси, тем больше сдвиг. */
     const around = (o: number, A: P3, B: P3, knots: readonly (readonly [number, number])[], k: number) => {
       if (k <= 0) return;
       const ax = [B[0] - A[0], B[1] - A[1], B[2] - A[2]];
       const L2 = ax[0] ** 2 + ax[1] ** 2 + ax[2] ** 2;
-      const r = [p[o] - A[0], p[o + 1] - A[1], p[o + 2] - A[2]];
+      const r = [big[o] - A[0], big[o + 1] - A[1], big[o + 2] - A[2]];
       const t = (r[0] * ax[0] + r[1] * ax[1] + r[2] * ax[2]) / L2;
-      const e = (along(knots, t) - 1) * k;
-      for (let c = 0; c < 3; c++) out[c] += (r[c] - ax[c] * t) * e;
+      const q = [r[0] - ax[0] * t, r[1] - ax[1] * t, r[2] - ax[2] * t];
+      const e = (along(knots, t) - 1) * k * Math.min(1, REACH / (Math.hypot(q[0], q[1], q[2]) || 1));
+      for (let c = 0; c < 3; c++) out[c] += q[c] * e;
     };
+    let move = new Float32Array(m * 3);
+    const Z = this.zone;
     for (let i = 0; i < m; i++) {
       const o = i * 3;
-      const [A, G, H] = [this.arm[i], this.leg[i], this.head[i]];
-      const sd = this.side[i] as 0 | 1;
-      const sg = sd ? -1 : 1;
+      const [A, G, H] = [Z.arm[i], Z.leg[i], Z.head[i]];
+      const limb = this.arm[i] > 0 || this.leg[i] > 0;
+      const sd = limb ? (this.side[i] as 0 | 1) : (big[o] - b.hip[0]) * (b.sh[0][0] - b.hip[0]) >= 0 ? 0 : 1;
+      const sg = Math.sign(b.sh[sd][0] - b.hip[0]);
       out[0] = out[1] = out[2] = 0;
       const T = Math.max(0, 1 - A - G - H);
-      const t = (top - p[o + 1]) / (top - low);
+      const t = (top - big[o + 1]) / (top - low);
       if (T > 0 || H > 0) {
         const k = T + H * (1 - H);
-        out[0] += (p[o] - b.hip[0]) * (along(W, t) - 1) * k;
+        out[0] += (big[o] - b.hip[0]) * (curve(W, t) - 1) * k;
         // Живот прибавляет вперёд, спина почти не меняется.
-        out[2] += (p[o + 2] - b.hip[2] + 1.2) * (along(D, t) - 1) * k;
+        out[2] += (big[o + 2] - b.hip[2] + 1.2) * (curve(D, t) - 1) * k;
       }
       if (A > 0) {
         const e = this.elbow[i];
-        out[0] += sg * Math.abs(b.sh[sd][0] - b.hip[0]) * (s.sh - 1) * A;
+        const down = clamp((b.sh[sd][1] - big[o + 1]) / (b.sh[sd][1] - b.wr[sd][1]), 0, 1.3);
+        out[0] += sg * (armOut + swing * down) * A;
         around(o, b.sh[sd], b.el[sd], UP, A * (1 - e));
         around(o, b.el[sd], b.wr[sd], FORE, A * e);
       }
       if (G > 0) {
-        const above = p[o + 1] - b.kn[sd][1];
+        const above = big[o + 1] - b.kn[sd][1];
         const e = smooth(clamp(0.5 - above / 8));
         out[0] += sg * Math.abs(b.hj[sd][0] - b.hip[0]) * (hipW - 1) * 0.7 * G;
         around(o, b.hj[sd], b.kn[sd], THIGH, G * (1 - e));
         around(o, b.kn[sd], b.an[sd], SHIN, G * e * (1 - this.foot[i]));
       }
-      p[o] += out[0];
-      p[o + 1] += out[1];
-      p[o + 2] += out[2];
+      for (let c = 0; c < 3; c++) move[o + c] = out[c];
     }
+    // Там, где встречаются корпус и рука или нога, сдвиги спорят: сглаживаем их, чтобы не было складок.
+    move = this.blur(move, 3, 30, Z.fold);
+    for (let i = 0; i < p.length; i++) p[i] += move[i];
+    // Щели между мышцами в подмышках, на шее и в паху под кожей и тканью не видны. Точек там мало, а сетка густая: сглаживаем долго.
+    const spots: [P3, number][] = [
+      ...([0, 1] as const).flatMap((sd): [P3, number][] => {
+        const x = Math.sign(b.sh[sd][0] - b.hip[0]);
+        const at = b.sh[sd];
+        return [[[at[0] - x * 2 + x * armOut, at[1] - 6, at[2] + 2.5], 5.8], [[at[0] - x + x * armOut, at[1] - 6, at[2] - 3], 5]];
+      }),
+      [[b.hip[0], low - 1, b.hip[2] + 5], 8],
+    ];
+    const seam = new Float32Array(m);
+    for (let i = 0; i < m; i++) {
+      const o = i * 3;
+      let k = this.arm[i] > 0.5 ? 0 : base.neck[i];
+      // Сама рука от этого не худеет: ниже подмышки её не трогаем.
+      const free = this.arm[i] > 0.5 ? smooth(clamp((p[o + 1] - b.sh[0][1] + 9) / 3)) * smooth(clamp((9.5 + armOut - Math.abs(p[o] - b.hip[0])) / 1.5)) : 1;
+      for (const [c, r] of spots) k = Math.max(k, free * smooth(clamp(1.6 - (1.6 * Math.hypot(p[o] - c[0], p[o + 1] - c[1], p[o + 2] - c[2])) / r)));
+      seam[i] = k * this.soft[i];
+    }
+    p.set(this.blur(p, 3, 160, seam));
 
     // Фигура в спортивных шортах: свободная ткань сглажена и чуть отстоит от тела.
     const cloth = new Float32Array(m);
@@ -491,7 +579,7 @@ export class Sculptor {
       cloth[i] = this.arm[i] > 0.2 || this.elbow[i] > 0 ? -1 : clamp(Math.min(belt, this.leg[i] > 0.2 ? hem : 1), -1, 1);
     }
     const on = cloth.map((v) => clamp(v * 0.5 + 0.5));
-    const wear = this.blur(p, 3, 30, on);
+    const wear = this.skin(p, on, 50);
     const nc = this.normals(wear);
     for (let i = 0; i < m; i++) for (let c = 0; c < 3; c++) p[i * 3 + c] = wear[i * 3 + c] + nc[i * 3 + c] * 0.55 * on[i];
 
@@ -505,7 +593,7 @@ export class Sculptor {
       const w = this.at[i];
       const f = base.face[w];
       const keep = (1 - 0.85 * skin * this.soft[w]) * (1 - on[w]) * (1 - f);
-      edge[i] = cloth[w];
+      edge[i] = cloth[w] > -1 ? cloth[w] : -1 - Math.max(f, seam[w]);
       let l = 0;
       for (let c = 0; c < 3; c++) {
         pos[i * 3 + c] = p[w * 3 + c];
@@ -516,7 +604,7 @@ export class Sculptor {
       l = Math.sqrt(l) || 1;
       for (let c = 0; c < 3; c++) nrm[i * 3 + c] /= l;
     }
-    return (this.last = { key, p, n: nw, pos, nrm, cloth: edge });
+    return (this.last = { key, p, n: nw, on, pos, nrm, cloth: edge });
   }
 
   /** Обхваты и ширина плеч, как сантиметровой лентой, в единицах скелета. k — доля прироста мышц. */
