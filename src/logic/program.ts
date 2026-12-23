@@ -38,6 +38,9 @@ export interface EntryLog {
   eased?: boolean;
 }
 
+/** Сделанные подходы. Ноль остаётся в записи, чтобы план дал ступень полегче, но подходом и нагрузкой не считается. */
+export const realSets = (e: EntryLog) => e.sets.filter((x) => x.reps > 0).length;
+
 export interface WorkoutLog {
   id?: number;
   date: YMD;

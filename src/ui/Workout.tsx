@@ -6,7 +6,7 @@ import { db, setActive, updateSettings, type ActiveSession } from '../db/db';
 import type { YMD } from '../logic/dates';
 import { exArea, exName, exScheme, GYM, isGym, isHome, stepDef, type ExId } from '../logic/exercises';
 import { activeMinutes, touch } from '../logic/session';
-import { REPS_MAX, REPS_MIN, REST_SEC, type DayPlan, type Feel, type WorkoutLog } from '../logic/program';
+import { realSets, REPS_MAX, REPS_MIN, REST_SEC, type DayPlan, type Feel, type WorkoutLog } from '../logic/program';
 import { lastTime, plural, REPS, SECS, SECS_ACC, SETS, sayTarget, summarize } from '../logic/summary';
 import { topMuscles, workLoad } from '../logic/muscles';
 import { cameraKnows } from '../logic/pose/counter';
@@ -55,7 +55,7 @@ export function startSession(plan: DayPlan, date: YMD) {
 
 function workoutLog(s: ActiveSession, endedAt: number): WorkoutLog | null {
   const entries = s.entries.filter((e) => e.sets.length);
-  if (!entries.length) return null;
+  if (!entries.some((e) => realSets(e) > 0)) return null; // одни нули — это ещё не тренировка
   const w: WorkoutLog = {
     date: s.date,
     ts: endedAt,
@@ -297,7 +297,7 @@ export function Workout({ session }: { session: ActiveSession }) {
     await finishSession(s);
   }
 
-  const logged = s.entries.some((e) => e.sets.length);
+  const logged = s.entries.some((e) => realSets(e) > 0);
   const inMain = s.phase !== 'done' && s.phase !== 'cool';
   const dots = inMain && (
     <div className="progress-dots" aria-hidden="true">
@@ -483,6 +483,11 @@ export function Workout({ session }: { session: ActiveSession }) {
           )}
         </div>
         <div className="bottom-actions">
+          {item.hold && reps === 0 && (
+            <button className="btn quiet" onClick={() => goSet({ ...s, draftReps: undefined })}>
+              Засечь заново
+            </button>
+          )}
           <p className="label">Как было?</p>
           {FEELS.map((f) => (
             <button key={f.v} className="btn block h3-big" style={{ minHeight: 60 }} onClick={() => logSet(f.v)}>

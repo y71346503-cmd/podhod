@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { WorkoutLog } from './program';
+import { deriveState, type WorkoutLog } from './program';
+import { setsPerMuscle } from './muscles';
 import { monthGrid, plural, REPS, sayTarget, setsText, shiftMonth, summarize, totals, lastTime } from './summary';
 
 const w = (ts: number, entries: WorkoutLog['entries'], min?: number): WorkoutLog => ({ date: '2026-12-01', ts, version: 'full', entries, min });
@@ -94,5 +95,29 @@ describe('прошлый раз', () => {
   it('в зале показывает вес, а если не делал — ничего', () => {
     expect(lastTime('g_bench', undefined, 5000, h)).toBe('10 по\u00a012,5\u00a0кг');
     expect(lastTime('push', 4, 5000, h)).toBeNull();
+  });
+});
+
+describe('ноль повторов', () => {
+  const zero = (date: string, ts: number): WorkoutLog => ({
+    date, ts, version: 'full', min: 5,
+    entries: [
+      { ex: 'legs', step: 2, planned: 2, sets: [{ reps: 8, feel: 'ok' }, { reps: 0, feel: 'hard' }] },
+      { ex: 'core', step: 3, planned: 2, sets: [{ reps: 0, feel: 'hard' }, { reps: 0, feel: 'hard' }] },
+    ],
+  });
+  it('не считается подходом, не красит мышцы и не попадает в итоги', () => {
+    const w = zero('2026-12-07', 1);
+    const s = summarize(w.entries, 2, 5, []);
+    expect([s.exercises, s.sets, s.reps, s.holdSec]).toEqual([1, 1, 8, 0]);
+    expect(s.lines.map((l) => l.ex)).toEqual(['legs']);
+    expect(setsPerMuscle([w.entries[1]])).toEqual({});
+    expect(totals([w]).sets).toBe(1);
+    expect(lastTime('core', 3, 5, [w])).toBeNull();
+  });
+  it('но план его видит: два раза не вышло — ступень полегче', () => {
+    const p = { startDate: '2026-12-01', hasBar: true, pauses: [], initialSteps: { push: 1, pull: 1, legs: 2, shoulders: 1, core: 3 } };
+    const st = deriveState(p, [zero('2026-12-07', 1), zero('2026-12-09', 2)], []);
+    expect(st.core!.pend).toBe(-1);
   });
 });

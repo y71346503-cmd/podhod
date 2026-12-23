@@ -58,6 +58,7 @@ body {
 
 body {
   min-height: 100dvh;
+  overflow-wrap: break-word; /* длинное название без пробелов не выталкивает кнопки за край */
 }
 
 /* Часы и заряд iPhone рисует белым поверх приложения: в светлой теме им нужна тёмная полоска. */
@@ -485,8 +486,11 @@ textarea.input {
   border-bottom: 0;
 }
 
-.list-item .grow {
+.list-item .grow,
+.list-item > .small,
+.row.between > :first-child {
   min-width: 0;
+  max-width: 100%;
 }
 
 .list-item .title {
@@ -1286,10 +1290,14 @@ ul.mistakes li::marker { color: var(--muted); }
 .athlete.body3d { aspect-ratio: auto; height: clamp(230px, 42dvh, 440px); }
 .body-open { appearance: none; border: 0; padding: 0; background: none; width: 100%; border-radius: 16px; cursor: pointer; }
 .body-open .body3d { height: clamp(220px, 34dvh, 340px); }
-/* По бокам от фигуры пусто: там и стоят кнопки «крупнее». */
+/* Пока фигура лепится, на её месте не дыра, а подпись. Быстрому телефону она не мелькает. */
+.body-wrap { display: block; position: relative; flex: none; width: 100%; background: var(--a-stage); border-radius: 16px; }
+.body-wait { position: absolute; inset: 0; display: grid; place-items: center; animation: body-wait 0.3s 0.3s both; }
+@keyframes body-wait { from { opacity: 0; } }
 /* Крупный текст: числа уходят на свою строку, но остаются справа */
 .grow-row { column-gap: 12px; row-gap: 0; }
 .grow-row .num { margin-left: auto; }
+/* По бокам от фигуры пусто: там и стоят кнопки «крупнее». */
 .body-side { position: absolute; top: 16px; left: calc(var(--gutter) + 8px); display: flex; flex-direction: column; gap: 6px; }
 .body-side .btn { background: var(--surface); }
 .body-side .btn[aria-pressed='true'] { background: var(--text); }

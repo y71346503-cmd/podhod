@@ -129,15 +129,21 @@ interface Me {
   weightKg?: number;
 }
 
+/** Что закрыла одежда. Рукав — это футболка: под ней и грудь, и плечи. */
+const hidden = (s: Scan): Part[] => (s.rough?.includes('arm') ? [...new Set<Part>([...s.rough, 'shoulders', 'chest'])] : (s.rough ?? []));
+
 /** Размеры, которым фигура не поверила, и сколько вышло по росту и весу, см. Их закрыла одежда или ошиблась камера. */
 export function guessed(s: Scan, me: Me = {}): Partial<Record<Part, number>> {
   const f = shapeOf(s, me);
   const k = REF.h / (s.body?.h ?? me.heightCm ?? REF.h);
-  const used = { chest: (f.w[0] + f.d[0]) / 2, arm: f.arm, thigh: f.thigh, calf: f.calf };
+  const used: Record<Part, number> = { shoulders: JOINTS * f.sh + (1 - JOINTS) * f.arm, chest: (f.w[0] + f.d[0]) / 2, arm: f.arm, thigh: f.thigh, calf: f.calf };
   const out: Partial<Record<Part, number>> = {};
-  for (const p of Object.keys(used) as (keyof typeof used)[]) {
+  const under = hidden(s);
+  for (const p of PARTS) {
     const cm = (used[p] * REF[p]) / k;
-    if (Math.abs(Math.log(s[p] / cm)) > 0.13) out[p] = Math.round(cm * 2) / 2;
+    const off = Math.abs(Math.log(s[p] / cm)) > 0.13;
+    // Одежда только прибавляет: если камера увидела меньше, чем вышло, правда — у камеры.
+    if (off || under.includes(p)) out[p] = Math.round((off ? cm : Math.min(cm, s[p])) * 2) / 2;
   }
   return out;
 }
@@ -145,9 +151,12 @@ export function guessed(s: Scan, me: Me = {}): Partial<Record<Part, number>> {
 /** Скан, который не стыдно показать: невозможные размеры заменены оценкой и помечены как примерные. */
 export function believable(s: Scan, me: Me = {}): Scan {
   const g = guessed(s, me);
-  const rough = PARTS.filter((p) => s.rough?.includes(p) || g[p] != null);
+  const rough = PARTS.filter((p) => g[p] != null);
   return { ...s, ...g, ...(rough.length ? { rough } : {}) };
 }
+
+/** То же для всех замеров: и на экране, и в отчёте должны быть одни и те же числа. */
+export const believed = <M extends { scan?: Scan | null }>(ms: M[], me: Me): M[] => ms.map((m) => (m.scan ? { ...m, scan: believable(m.scan, me) } : m));
 
 /**
  * Размеры → форма. Камера ошибается, а одежда прибавляет, поэтому верим размерам не поровну:

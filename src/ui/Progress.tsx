@@ -4,6 +4,7 @@ import type { Table } from 'dexie';
 import { db, type Settings } from '../db/db';
 import { addDays, diffDays, formatDay, formatShort, type LocalNow } from '../logic/dates';
 import { exArea, exName, HOME_CODES, isGym, type HomeCode, type SchemeId } from '../logic/exercises';
+import { believed } from '../logic/future';
 import { topMuscles, workLoad } from '../logic/muscles';
 import { weekDone } from '../logic/own';
 import { checkPlanCode, type PlanCheck } from '../logic/planCode';
@@ -92,7 +93,7 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
       own: data.own,
       foods: data.foods,
       tests: data.tests,
-      measures: data.measures,
+      measures: believed(data.measures, settings),
     });
     const ok = await copyText(text);
     toast({ text: ok ? 'Скопировал отчёт. Вставь его в чат с Claude.' : 'Не вышло скопировать. Попробуй ещё раз.' });

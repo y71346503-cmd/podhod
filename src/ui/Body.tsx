@@ -24,6 +24,7 @@ type Focus = 'all' | 'top' | 'legs';
 export function Body3D({ shape, grow, k = 0, focus = 'all', label, still, onReady, onFail }: { shape?: Shape; grow?: Load; k?: number; /** Что показать крупно */ focus?: Focus; label: string; still?: boolean; onReady?: (r: Ratios) => void; onFail?: () => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [failed, setFailed] = useState(() => !has3D());
+  const [built, setBuilt] = useState(false);
   const live = useRef<{ mesh: unknown; look: (k: number, part: Focus) => void; dispose: () => void } | null>(null);
   const at = useRef({ k, focus });
   const ready = useRef(onReady);
@@ -66,6 +67,7 @@ export function Body3D({ shape, grow, k = 0, focus = 'all', label, still, onRead
       }
       handle.mesh = b.mesh;
       handle.look(at.current.k, at.current.focus);
+      setBuilt(true);
       ready.current?.(Object.fromEntries(PARTS.map((p) => [p, b.then[p] / b.now[p]])) as Ratios);
     })().catch(() => {
       if (!dead) setFailed(true);
@@ -81,7 +83,12 @@ export function Body3D({ shape, grow, k = 0, focus = 'all', label, still, onRead
   }, [k, focus]);
 
   if (failed) return <p className="note">3D сейчас не запустилось, поэтому фигуры нет. Размеры на месте.</p>;
-  return <canvas ref={ref} className={`athlete a3d body3d${still ? '' : ' turn'}`} role="img" aria-label={label} />;
+  return (
+    <span className="body-wrap">
+      <canvas ref={ref} className={`athlete a3d body3d${still ? '' : ' turn'}`} role="img" aria-label={label} />
+      {!built && <span className="body-wait small">Собираю фигуру…</span>}
+    </span>
+  );
 }
 
 const when = (m: number) => (m === 0 ? 'Сейчас' : m === 1 ? 'Через месяц' : m === 12 ? 'Через год' : `Через ${m} ${plural(m, ['месяц', 'месяца', 'месяцев'])}`);
@@ -94,7 +101,7 @@ const partList = (ks: Part[]) => {
 /** Почему у части размеров стоит «≈». */
 export function RoughNote({ scan }: { scan: Scan }) {
   if (!scan.rough?.length) return null;
-  return <p className="note">{partList(scan.rough)}: примерно. Камере помешала одежда, или она ошиблась, поэтому я учёл твои рост и вес. Точнее будет скан в облегающей одежде.</p>;
+  return <p className="note">{scan.rough.length === PARTS.length ? 'Все размеры примерные' : `${partList(scan.rough)}: примерно`}. Помешала одежда или ошиблась камера, поэтому я учёл твои рост и вес. Точнее будет скан в облегающей одежде.</p>;
 }
 
 const FOCUS: [Focus, string][] = [['all', 'Всё'], ['top', 'Верх'], ['legs', 'Ноги']];

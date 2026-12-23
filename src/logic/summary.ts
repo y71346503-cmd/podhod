@@ -1,7 +1,7 @@
 // Итоги тренировки, сравнение с прошлым разом, календарь месяца и фразы для голоса.
 import { addDays, isoWeekday, type YMD } from './dates';
 import { exName, isGym, isHome, stepDef, type ExId } from './exercises';
-import type { EntryLog, WorkoutLog } from './program';
+import { realSets, type EntryLog, type WorkoutLog } from './program';
 
 /** 1 повтор, 2 повтора, 5 повторов. */
 export function plural(n: number, forms: [string, string, string]): string {
@@ -76,16 +76,16 @@ function compare(e: EntryLog, prev: EntryLog | undefined): string | null {
 /** «12, 10»: что вышло в прошлый раз на этой же ступени. null — ещё не делал. */
 export function lastTime(ex: ExId, step: number | undefined, startedAt: number, history: WorkoutLog[]): string | null {
   const before = history.filter((w) => w.ts < startedAt).sort((a, b) => b.ts - a.ts);
-  const e = before.flatMap((w) => w.entries).find((x) => x.ex === ex && x.sets.length && (!isHome(ex) || (x.step ?? 1) === (step ?? 1)));
+  const e = before.flatMap((w) => w.entries).find((x) => x.ex === ex && realSets(x) > 0 && (!isHome(ex) || (x.step ?? 1) === (step ?? 1)));
   return e ? setsText(e) : null;
 }
 
 /** history — все сохранённые тренировки; сравниваем с последней до startedAt. */
 export function summarize(entries: EntryLog[], startedAt: number, minutes: number, history: WorkoutLog[]): Summary {
-  const done = entries.filter((e) => e.sets.length);
+  const done = entries.filter((e) => realSets(e) > 0);
   const before = history.filter((w) => w.ts < startedAt).sort((a, b) => b.ts - a.ts);
   const lines = done.map((e): SummaryLine => {
-    const prev = before.flatMap((w) => w.entries).find((x) => x.ex === e.ex && x.sets.length);
+    const prev = before.flatMap((w) => w.entries).find((x) => x.ex === e.ex && realSets(x) > 0);
     return {
       ex: e.ex,
       name: exName(e.ex, e.step),
@@ -97,7 +97,7 @@ export function summarize(entries: EntryLog[], startedAt: number, minutes: numbe
   return {
     minutes,
     exercises: done.length,
-    sets: sum(done.map((e) => e.sets.length)),
+    sets: sum(done.map(realSets)),
     reps: amount(false),
     holdSec: amount(true),
     lines,
@@ -144,7 +144,7 @@ export function totals(ws: WorkoutLog[]): Totals {
   for (const w of ws) {
     minutes += w.min ?? 0;
     for (const e of w.entries) {
-      sets += e.sets.length;
+      sets += realSets(e);
       if (!isHold(e.ex, e.step)) reps += sum(e.sets.map((s) => s.reps));
     }
   }

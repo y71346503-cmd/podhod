@@ -4,7 +4,7 @@ import { CAMERA_MB, cameraSaved } from '../camera/files';
 import { useCamera, type Facing, type Shown } from '../camera/useCamera';
 import { openPose, type Frame } from '../camera/engine';
 import { db, updateSettings, type Settings } from '../db/db';
-import { believable } from '../logic/future';
+import { believable, believed } from '../logic/future';
 import { linesOf, measure, PART_RU, PARTS, Scanner, STAGE_RU, STAGE_SAY, STAGES, type Scan } from '../logic/pose/scan';
 import { scanPair, type Measure } from '../logic/report';
 import { CameraBox, drawBody, drawRulers } from './CameraView';
@@ -19,7 +19,7 @@ export const SCAN_NOTE = 'Камера может ошибиться на 2–3 
 
 const cm = (n: number) => String(n).replace('.', ',');
 export function ScanRows({ settings, measures, now }: { settings: Settings; measures: Measure[]; now?: Scan }) {
-  const all = (now ? [...measures, { date: '', scan: now }] : measures).map((m) => (m.scan ? { ...m, scan: believable(m.scan, settings) } : m));
+  const all = believed(now ? [...measures, { date: '', scan: now }] : measures, settings);
   return (
     <div className="stack">
       {PARTS.map((k) => {

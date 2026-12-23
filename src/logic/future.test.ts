@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { believable, dose, guessed, MONTHS, type MoveId, MOVES, PROGRAM, progress, range, shapeOf, smoothLine, yearGrowth } from './future';
+import { PARTS, type Scan } from './pose/scan';
+import { scanPair } from './report';
+import { believable, believed, dose, guessed, MONTHS, type MoveId, MOVES, PROGRAM, progress, range, shapeOf, smoothLine, yearGrowth } from './future';
 
 describe('прогноз мышц', () => {
   it('растут только мышцы выбранных упражнений', () => {
@@ -102,7 +104,8 @@ describe('форма по скану', () => {
   it('говорит, каким размерам не поверила', () => {
     expect(guessed({ ...scan, body }, me)).toEqual({});
     const g = guessed({ ...scan, arm: 45, calf: 57, rough: ['arm', 'calf'], body }, me);
-    expect(Object.keys(g)).toEqual(['arm', 'calf']);
+    expect(Object.keys(g)).toEqual(['shoulders', 'chest', 'arm', 'calf']); // рукав — значит, и грудь под футболкой
+    expect(Object.keys(guessed({ ...scan, calf: 57, rough: ['calf'], body }, me))).toEqual(['calf']);
     expect(Math.abs(g.arm! - 30.5)).toBeLessThan(2.5);
     expect(Math.abs(g.calf! - 35.5)).toBeLessThan(2.5);
     expect(Object.keys(guessed({ ...scan, thigh: 90, body }, me))).toEqual(['thigh']);
@@ -111,11 +114,24 @@ describe('форма по скану', () => {
     const raw = { ...scan, arm: 45, thigh: 48, rough: ['arm', 'thigh'] as ('arm' | 'thigh')[], body };
     const b = believable(raw, me);
     expect(b.arm).toBeLessThan(33);
-    expect(b.thigh).toBe(48);
-    expect(b.rough).toEqual(['arm', 'thigh']);
+    expect(b.thigh).toBeLessThanOrEqual(48);
+    expect(b.thigh).toBeGreaterThan(44);
+    expect(b.rough).toEqual(['shoulders', 'chest', 'arm', 'thigh']);
     expect(raw.arm).toBe(45);
     expect(believable({ ...scan, body }, me)).toEqual({ ...scan, body });
     expect(believable({ ...scan, calf: 70, body }, me).rough).toEqual(['calf']);
+    expect(believable({ ...scan, shoulders: 95, body }, me).shoulders).toBeLessThan(65);
+    const [tape, cam] = believed([{ date: '2026-12-01' }, { date: '2026-12-20', scan: raw }], me);
+    expect(tape).toEqual({ date: '2026-12-01' });
+    expect(cam.scan).toEqual(b);
+  });
+  it('скан в футболке, потом без неё: приложение не говорит, что грудь похудела', () => {
+    const shirt: Scan = { shoulders: 51, chest: 110.5, arm: 45, thigh: 50.5, calf: 57, rough: ['arm', 'thigh', 'calf'], body: { h: 169.8, w: [40.6, 34.3, 34.3, 35.5, 40.8], d: [28.9, 27.2, 26.3, 26.7, 23.8], fore: 7.6 } };
+    const bare: Scan = { shoulders: 49.5, chest: 90, arm: 27, thigh: 47, calf: 35, body: { h: 170, w: [31.5, 29, 29.5, 32.5, 37], d: [24.5, 22.5, 21, 23.5, 20], fore: 7.3 } };
+    const ms = believed([{ date: '2026-12-10', chest: null, arm: null, scan: shirt }, { date: '2026-12-20', chest: null, arm: null, scan: bare }], { heightCm: 170, weightKg: 58 });
+    for (const p of PARTS) expect(scanPair(ms, p)).toEqual({ was: null, now: bare[p] });
+    expect(scanPair(ms.slice(0, 1), 'chest')).toMatchObject({ was: null, rough: true });
+    expect(ms[0].scan!.chest).toBeLessThan(106);
   });
   it('сглаживание не трогает прямую и убирает зубцы', () => {
     smoothLine([1, 2, 3, 4], 3).forEach((v, i) => expect(v).toBeCloseTo(i + 1, 6));

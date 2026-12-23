@@ -1,7 +1,7 @@
 // Какие мышцы поработали: в одном упражнении, за тренировку или за неделю.
 import { exScheme } from './exercises';
 import { OWN, ownSets, type OwnLog } from './own';
-import type { EntryLog } from './program';
+import { realSets, type EntryLog } from './program';
 import { MUSCLE_RU, TECH, type MuscleId, type Technique } from './technique';
 
 /** Насколько ярко светится мышца: 0,5 — помогала, 1 — главная. Чего здесь нет, то не работало. */
@@ -26,9 +26,10 @@ export function setsPerMuscle(entries: EntryLog[], own: OwnLog[] = []): Load {
     for (const m of OWN[o.ex].also) out[m] = (out[m] ?? 0) + n / 2;
   }
   for (const e of entries) {
-    if (!e.sets.length) continue;
+    const n = realSets(e);
+    if (!n) continue;
     const x = exLoad(exScheme(e.ex, e.step ?? 1));
-    for (const m of Object.keys(x) as MuscleId[]) out[m] = (out[m] ?? 0) + (x[m] ?? 0) * e.sets.length;
+    for (const m of Object.keys(x) as MuscleId[]) out[m] = (out[m] ?? 0) + (x[m] ?? 0) * n;
   }
   return out;
 }

@@ -220,7 +220,7 @@ function Steps({ initial }: { initial: Draft }) {
               <label htmlFor="w">Вес, кг</label>
               <NumberInput id="w" decimal max={999} value={weight} onChange={setWeight} placeholder="например, 60" big />
               <span className="small">
-                {weight != null && weight >= 10 && !okWeight ? 'Напиши от 25 до 250 кг.' : 'Нужен только для нормы белка.'}
+                {weight != null && weight >= 10 && !okWeight ? 'Напиши от 25 до 250 кг.' : 'Нужен для нормы белка и для 3D-фигуры после скана.'}
               </span>
             </div>
             <div className="field">
