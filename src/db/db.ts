@@ -2,6 +2,7 @@
 import Dexie, { type Table } from 'dexie';
 import type { YMD } from '../logic/dates';
 import type { HomeCode, ExId } from '../logic/exercises';
+import type { OwnLog } from '../logic/own';
 import type { FoodEntry } from '../logic/protein';
 import { SEED_PLACES, SEED_PRODUCTS, type Place, type Product } from '../logic/places';
 import type { Pain, PlanEvent, Pause, StrengthTest, Walk, WorkoutLog, EntryLog, DayPlan, Version } from '../logic/program';
@@ -74,6 +75,7 @@ class PodhodDB extends Dexie {
   places!: Table<Place, string>;
   products!: Table<Product, string>;
   walks!: Table<Walk, number>;
+  own!: Table<OwnLog, number>;
   pains!: Table<Pain, number>;
   tests!: Table<StrengthTest, number>;
   measures!: Table<Measure, number>;
@@ -94,6 +96,8 @@ class PodhodDB extends Dexie {
       measures: '++id, date',
       meta: 'key',
     });
+    // Своё: то, что сделано сверх плана.
+    this.version(2).stores({ own: '++id, date' });
     this.on('populate', (tx) => {
       tx.table('places').bulkAdd(SEED_PLACES);
       tx.table('products').bulkAdd(SEED_PRODUCTS);

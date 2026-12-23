@@ -1,4 +1,4 @@
-// Замеры тела по силуэтам: лицом с разведёнными руками, лицом с опущенными и боком. Масштаб берётся из роста.
+// Замеры тела по силуэтам: лицом с разведёнными руками и боком. Масштаб берётся из роста.
 // На вход приходят только силуэт и точки тела; сам снимок здесь не нужен и нигде не хранится.
 import { anyInFrame, inFrame, mid, midOf, P, type Point, type Seen } from './points';
 
@@ -158,8 +158,41 @@ function limb(u: Upright, k: number, a: readonly [number, number], b: readonly [
   return both.length ? { cm: both.reduce((s, x) => s + x.cm, 0) / both.length, line: both[0].line } : null;
 }
 
-export type Stage = 'open' | 'down' | 'side';
-export type Widths = Partial<Record<Part, Width>>;
+export type Stage = 'open' | 'side';
+/** Уровни корпуса от плеч (0) до тазобедренных суставов (1), на которых мерим толщину для 3D-фигуры. */
+export const LEVELS = [0.3, 0.5, 0.7, 0.9, 1.08] as const;
+
+export interface Widths extends Partial<Record<Part, Width>> {
+  /** Толщина корпуса на уровнях LEVELS, см: лицом — ширина, боком — глубина */
+  trunk?: (number | null)[];
+  fore?: number;
+}
+
+/**
+ * Ширина плеч при разведённых руках, как если бы они были опущены: суставы плюс толщина дельты с каждой стороны.
+ * Дельту меряем поперёк руки, поэтому неважно, насколько руки разведены.
+ */
+function shoulders(u: Upright, k: number): Width | null {
+  const p = u.shot.points;
+  const sh = P.shoulder.map((i) => u.of(p[i]));
+  const el = P.elbow.map((i) => u.of(p[i]));
+  const ends: XY[] = [];
+  let sum = 0;
+  for (const i of [0, 1]) {
+    const out = Math.sign(sh[i][0] - sh[1 - i][0]) || 1;
+    const ax: XY = [el[i][0] - sh[i][0], el[i][1] - sh[i][1]];
+    const n = Math.hypot(ax[0], ax[1]) || 1;
+    // Поперёк руки, наружу и вверх.
+    const down = ax[1] < 0 ? -1 : 1;
+    const dir: XY = [(ax[1] / n) * out * down, (-Math.abs(ax[0]) / n) * down];
+    const all = [0.12, 0.16, 0.2, 0.24, 0.28].map((t) => u.edge(lerp(sh[i], el[i], t), dir, 18 / k)).filter((e) => e != null);
+    if (all.length < 3) return null;
+    const x = sh[i][0] * out + median(all);
+    sum += x;
+    ends.push([x * out, sh[i][1]]);
+  }
+  return { cm: sum * k, line: [u.back(ends[0]), u.back(ends[1])] };
+}
 
 /** Что можно измерить на этом снимке. null — не понял масштаб. */
 export function widthsOf(shot: Shot, stage: Stage, heightCm: number): Widths | null {
@@ -172,12 +205,14 @@ export function widthsOf(shot: Shot, stage: Stage, heightCm: number): Widths | n
     if (w) out[part] = w;
   };
   const wide = 40 / k;
-  if (stage === 'down') put('shoulders', width(u, k, sh, hip, 0.06, 0.16, DOWN, wide));
-  else put('chest', width(u, k, sh, hip, 0.27, 0.33, DOWN, wide));
+  put('chest', width(u, k, sh, hip, 0.27, 0.33, DOWN, wide));
+  out.trunk = LEVELS.map((t) => width(u, k, sh, hip, t - 0.03, t + 0.03, DOWN, wide)?.cm ?? null);
   if (stage === 'open') {
+    put('shoulders', shoulders(u, k));
     put('arm', limb(u, k, P.shoulder, P.elbow, 0.45, 0.65));
     put('thigh', limb(u, k, P.hip, P.knee, 0.4, 0.5));
     put('calf', limb(u, k, P.knee, P.ankle, 0.25, 0.35));
+    out.fore = limb(u, k, P.elbow, P.wrist, 0.2, 0.35)?.cm;
   }
   return out;
 }
@@ -191,17 +226,28 @@ export function oval(w: number, d: number): number {
 }
 
 /** Поправки: силуэт чуть шире тела, а сечение — не ровный овал. Подобраны по 3D-модели, у которой обхваты известны точно. */
-const FIX = { shoulders: 0.985, chest: 1.01, arm: 0.92, thigh: 0.85, calf: 0.875 };
+const FIX = { shoulders: 1.1, chest: 1.01, arm: 0.92, thigh: 0.85, calf: 0.875 };
 
 export type ScanResult = Record<Part, number>;
 
-/** Сложить все снимки в пять чисел. null — чего-то не хватило. */
-export function measure(shots: Record<Stage, Widths[]>): ScanResult | null {
-  const mid = (st: Stage, part: Part) => {
-    const xs = shots[st].map((w) => w[part]?.cm).filter((x): x is number => x != null);
-    return xs.length >= 3 ? median(xs) : null;
+/** Толщина корпуса и предплечья, см: только для 3D-фигуры, числами в приложении не показываем. */
+export interface Outline {
+  /** Рост, с которым мерили, см */
+  h: number;
+  w: number[];
+  d: number[];
+  fore: number;
+}
+export type Scan = ScanResult & { body?: Outline };
+
+/** Сложить все снимки в пять чисел и очертания. null — чего-то не хватило. */
+export function measure(shots: Record<Stage, Widths[]>, heightCm: number): Scan | null {
+  const some = (xs: (number | null | undefined)[]) => {
+    const ok = xs.filter((x): x is number => x != null);
+    return ok.length >= 3 ? median(ok) : null;
   };
-  const sh = mid('down', 'shoulders');
+  const mid = (st: Stage, part: Part) => some(shots[st].map((w) => w[part]?.cm));
+  const sh = mid('open', 'shoulders');
   const cw = mid('open', 'chest');
   const cd = mid('side', 'chest');
   const arm = mid('open', 'arm');
@@ -209,26 +255,60 @@ export function measure(shots: Record<Stage, Widths[]>): ScanResult | null {
   const calf = mid('open', 'calf');
   if (sh == null || cw == null || cd == null || arm == null || thigh == null || calf == null) return null;
   const half = (x: number) => Math.round(x * 2) / 2;
-  return {
+  const res: Scan = {
     shoulders: half(sh * FIX.shoulders),
     chest: half(oval(cw, cd) * FIX.chest),
     arm: half(Math.PI * arm * FIX.arm),
     thigh: half(Math.PI * thigh * FIX.thigh),
     calf: half(Math.PI * calf * FIX.calf),
   };
+  const levels = (st: Stage) => LEVELS.map((_, i) => some(shots[st].map((w) => w.trunk?.[i])));
+  const w = levels('open');
+  const d = levels('side');
+  const fore = some(shots.open.map((x) => x.fore));
+  const tenth = (x: number | null) => Math.round((x ?? 0) * 10) / 10;
+  if (fore != null && ![...w, ...d].includes(null)) res.body = { h: heightCm, w: w.map(tenth), d: d.map(tenth), fore: tenth(fore) };
+  return res;
 }
 
 // ---------- Поза: тот ли это ракурс и всё ли видно ----------
 
-export const STAGES: Stage[] = ['open', 'down', 'side'];
+export const STAGES: Stage[] = ['open', 'side'];
 /** Что сказать и написать в начале каждого снимка */
 export const STAGE_SAY: Record<Stage, string> = {
-  open: 'Встань лицом. Ноги на ширине плеч, руки немного в стороны.',
-  down: 'Теперь опусти руки вдоль тела.',
-  side: 'Повернись боком, руки вдоль тела.',
+  open: 'Встань лицом. Ноги на ширине плеч, руки в стороны и вниз.',
+  side: 'Теперь боком, руки вдоль тела.',
 };
-/** Кадров хватает на медиану, а стоять нужно всего пару секунд */
-export const SHOTS = 10;
+/** Кадров хватает на медиану, а стоять нужно меньше секунды */
+export const SHOTS = 6;
+/** Сколько ждать, пока человек замрёт. Дольше не мучаем: медиана выдержит и лёгкое покачивание. */
+const STILL_WAIT = 2000;
+/** За кадр точки сместились меньше чем на эту долю роста — человек стоит. */
+const STILL = 0.012;
+
+/** Замер ли человек: сравнивает соседние кадры. Ждать по часам не нужно, и скан идёт быстрее. */
+export class Stillness {
+  private prev: Point[] | null = null;
+  private from = 0;
+  private calm = 0;
+  reset() {
+    this.prev = null;
+    this.calm = 0;
+  }
+  /** true — можно снимать */
+  step(p: Point[], now: number): boolean {
+    if (!this.prev) this.from = now;
+    else {
+      const tall = Math.max(0.1, midOf(p, P.ankle).y - midOf(p, P.ear).y);
+      const old = this.prev;
+      const ids = [P.shoulder, P.elbow, P.hip, P.knee, P.ankle].flat();
+      const moved = median(ids.map((i) => Math.hypot(p[i].x - old[i].x, p[i].y - old[i].y))) / tall;
+      this.calm = moved < STILL ? this.calm + 1 : 0;
+    }
+    this.prev = p;
+    return this.calm >= 2 || now - this.from > STILL_WAIT;
+  }
+}
 /** Настолько сильный наклон телефона искажает фигуру */
 export const TILT_MAX = 22;
 
@@ -252,7 +332,6 @@ export function poseHint(s: Seen | null, stage: Stage, aspect: number): string |
     const b = p[P.wrist[i]];
     return Math.atan2(Math.abs(b.x - a.x) * aspect, b.y - a.y) * (180 / Math.PI);
   });
-  if (stage === 'down') return Math.max(...arms) > 22 ? 'Опусти руки вдоль тела' : null;
   if (Math.min(...arms) < 18) return 'Руки немного в стороны';
   if (Math.max(...arms) > 62) return 'Руки чуть ниже';
   const feet = Math.abs(p[P.ankle[0]].x - p[P.ankle[1]].x) / Math.abs(p[P.shoulder[0]].x - p[P.shoulder[1]].x);
@@ -260,5 +339,7 @@ export function poseHint(s: Seen | null, stage: Stage, aspect: number): string |
 }
 
 /** Все ли места измерены на этом снимке. */
-export const complete = (w: Widths | null, stage: Stage): w is Widths =>
-  !!w && (stage === 'open' ? !!(w.chest && w.arm && w.thigh && w.calf) : stage === 'down' ? !!w.shoulders : !!w.chest);
+export const complete = (w: Widths | null, stage: Stage): w is Widths => !!w && (stage === 'open' ? PARTS.every((k) => w[k]) : !!w.chest);
+
+/** Где мерили: линии для показа поверх видео. */
+export const linesOf = (w: Widths): [XY, XY][] => PARTS.map((k) => w[k]?.line).filter((l) => l != null);

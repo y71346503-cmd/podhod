@@ -5,6 +5,7 @@ import { addDays, formatDay, formatShort, isoWeekday, WEEKDAYS_FULL, type LocalN
 import { setsLine } from '../logic/summary';
 import { exArea, exName, exScheme, HOME, isHome, type ExId } from '../logic/exercises';
 import { topMuscles, workLoad } from '../logic/muscles';
+import { weekDone, type OwnLog } from '../logic/own';
 import { GYM_INFO } from '../logic/places';
 import {
   buildPlan,
@@ -14,7 +15,6 @@ import {
   painUntil,
   programWeek,
   stepsOn,
-  weekProgress,
   type Version,
   type Walk,
 } from '../logic/program';
@@ -25,6 +25,7 @@ import { Athlete } from './Athlete';
 import { ExerciseSheet } from './ExerciseSheet';
 import { Icon, Seg, Sheet, useLock, useToast } from './kit';
 import { MuscleMap } from './MuscleMap';
+import { OwnRows, OwnSheet } from './Own';
 import { TextLog } from './TextLog';
 import { startSession } from './Workout';
 
@@ -42,7 +43,7 @@ const PLAN_TITLE: Record<Version, string> = {
 
 export const SORE_TEXT = 'Через 1–2 дня мышцы могут ныть. Это нормально и проходит само.';
 
-const DAY_OPTS = (today: YMD, from: YMD) =>
+export const DAY_OPTS = (today: YMD, from: YMD) =>
   [0, 1, 2]
     .map((n) => ({ value: addDays(today, -n), label: n === 0 ? 'Сегодня' : n === 1 ? 'Вчера' : 'Позавчера' }))
     .filter((d) => d.value === today || d.value >= from);
@@ -80,13 +81,14 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
   const state = useMemo(() => deriveState(profile, data.workouts, data.plans), [data.workouts, data.plans, settings]); // eslint-disable-line react-hooks/exhaustive-deps
   const sick = isSick(settings);
   const status = dayStatus({ days: settings.days, workouts: data.workouts, today, sick, startDate: settings.startDate, pauses: settings.pauses });
-  const wp = weekProgress(settings.days, data.workouts, today);
+  const wp = weekDone(settings.days, data.workouts, data.own, today);
   const week = programWeek(settings.startDate, today, settings.pauses);
 
   const [energy, setEnergy] = useState<Version | null>(null);
   const [makeUp, setMakeUp] = useState(false);
   const [textOpen, setTextOpen] = useState(false);
   const [walkOpen, setWalkOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState<OwnLog | 'new' | null>(null);
   const [info, setInfo] = useState<{ ex: ExId; step: number } | null>(null);
 
   const plan = useMemo(
@@ -99,6 +101,7 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
 
   const todays = data.workouts.filter((w) => w.date === today);
   const worked = todays.flatMap((w) => w.entries.filter((e) => e.sets.length));
+  const ownToday = data.own.filter((o) => o.date === today);
   const walkedToday = data.walks.some((w) => w.date === today);
   const showSore = !settings.sorenessShown && data.workouts.length > 0;
   const nextDay = nextWorkout(settings.days, data.workouts, today);
@@ -173,7 +176,7 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
               ))}
             </div>
           ))}
-          {worked.length > 0 && <MuscleMap load={workLoad(worked)} />}
+          {worked.length + ownToday.length > 0 && <MuscleMap load={workLoad(worked, ownToday)} />}
           {showSore && (
             <div className="note">
               <p>{SORE_TEXT}</p>
@@ -288,6 +291,20 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
         </>
       )}
 
+      {ownToday.length > 0 && (
+        <div className="card">
+          <h2>Сделал сам</h2>
+          <OwnRows rows={ownToday} onPick={setOwnOpen} />
+          {canTrain && <p className="small">День засчитан. Есть силы — сделай и тренировку по плану.</p>}
+        </div>
+      )}
+
+      {status.kind !== 'sick' && (
+        <button className="btn outline block" onClick={() => setOwnOpen('new')}>
+          <Icon name="plus" size={20} /> {ownToday.length ? 'Записать ещё' : 'Записать своё'}
+        </button>
+      )}
+
       {status.kind !== 'sick' && (
         <div className="row wrap" style={{ justifyContent: 'center', gap: 4 }}>
           <button className="btn ghost" onClick={() => setTextOpen(true)}>Записать текстом</button>
@@ -303,6 +320,9 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
           stepsOn={(d) => stepsOn(profile, data.workouts, data.plans, d)}
           onClose={() => setTextOpen(false)}
         />
+      )}
+      {ownOpen && (
+        <OwnSheet today={today} days={DAY_OPTS(today, settings.startDate)} own={data.own} initial={ownOpen === 'new' ? undefined : ownOpen} onClose={() => setOwnOpen(null)} />
       )}
       {walkOpen && <WalkSheet today={today} startDate={settings.startDate} walks={data.walks} onClose={() => setWalkOpen(false)} />}
       {info && <ExerciseSheet ex={info.ex} step={isHome(info.ex) ? info.step : undefined} onClose={() => setInfo(null)} />}

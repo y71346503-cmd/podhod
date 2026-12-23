@@ -25,6 +25,9 @@ npm run icons    # перерисовать иконки
 Из библиотеки при сборке вырезается отправка статистики: [scripts/camera/private.ts](scripts/camera/private.ts).
 Лицензия Apache 2.0, что изменено: [src/camera/LICENSE.md](src/camera/LICENSE.md).
 
+Скан — две позы. По его размерам `src/three/shape.ts` лепит 3D-фигуру человека, а `src/logic/future.ts` осторожно прикидывает,
+как изменятся мышцы за месяцы выбранных упражнений: это примерная картинка, а не обещание.
+
 Счёт — `src/logic/pose/counter.ts`, замеры — `src/logic/pose/scan.ts`. Тесты гоняют их по записям точек тела
 3D-атлета (`scripts/camera/poses.json`): фотографий и видео людей в проекте нет.
 

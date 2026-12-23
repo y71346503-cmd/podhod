@@ -1,5 +1,6 @@
 // Какие мышцы поработали: в одном упражнении, за тренировку или за неделю.
 import { exScheme } from './exercises';
+import { OWN, ownSets, type OwnLog } from './own';
 import type { EntryLog } from './program';
 import { MUSCLE_RU, TECH, type MuscleId, type Technique } from './technique';
 
@@ -16,9 +17,14 @@ export function exLoad(scheme: string): Load {
   return out;
 }
 
-/** Сколько подходов досталось каждой мышце. Помощникам — половина. */
-export function setsPerMuscle(entries: EntryLog[]): Load {
+/** Сколько подходов досталось каждой мышце. Помощникам — половина. own — то, что сделано сверх плана. */
+export function setsPerMuscle(entries: EntryLog[], own: OwnLog[] = []): Load {
   const out: Load = {};
+  for (const o of own) {
+    const n = ownSets(o);
+    for (const m of OWN[o.ex].main) out[m] = (out[m] ?? 0) + n;
+    for (const m of OWN[o.ex].also) out[m] = (out[m] ?? 0) + n / 2;
+  }
   for (const e of entries) {
     if (!e.sets.length) continue;
     const x = exLoad(exScheme(e.ex, e.step ?? 1));
@@ -28,8 +34,8 @@ export function setsPerMuscle(entries: EntryLog[]): Load {
 }
 
 /** Яркость по числу подходов: у самой нагруженной мышцы 1, у едва задетой чуть больше 0,5. */
-export function workLoad(entries: EntryLog[]): Load {
-  const sets = setsPerMuscle(entries);
+export function workLoad(entries: EntryLog[], own: OwnLog[] = []): Load {
+  const sets = setsPerMuscle(entries, own);
   const max = Math.max(0, ...Object.values(sets));
   const out: Load = {};
   if (max > 0) for (const m of Object.keys(sets) as MuscleId[]) out[m] = 0.5 + (0.5 * (sets[m] ?? 0)) / max;
@@ -37,8 +43,8 @@ export function workLoad(entries: EntryLog[]): Load {
 }
 
 /** «Грудь, пресс, ягодицы»: самые нагруженные, не больше n. */
-export function topMuscles(entries: EntryLog[], n = 3): string {
-  const sets = setsPerMuscle(entries);
+export function topMuscles(entries: EntryLog[], n = 3, own: OwnLog[] = []): string {
+  const sets = setsPerMuscle(entries, own);
   const s = (Object.keys(sets) as MuscleId[])
     .sort((a, b) => (sets[b] ?? 0) - (sets[a] ?? 0))
     .slice(0, n)

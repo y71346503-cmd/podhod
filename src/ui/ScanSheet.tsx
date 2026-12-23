@@ -1,21 +1,21 @@
-// Скан тела: камера сама ведёт по трём позам и меряет в сантиметрах. Снимки не сохраняются, остаются только пять чисел.
+// Скан тела: камера сама ведёт по двум позам, меряет в сантиметрах и лепит 3D-фигуру. Снимки не сохраняются, остаются только размеры.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { CAMERA_MB, cameraSaved } from '../camera/files';
 import { useCamera, type Facing, type Shown } from '../camera/useCamera';
-import type { Frame } from '../camera/engine';
+import { openPose, type Frame } from '../camera/engine';
 import { db, updateSettings, type Settings } from '../db/db';
-import { complete, measure, PART_RU, PARTS, poseHint, SHOTS, STAGE_SAY, STAGES, TILT_MAX, widthsOf, type ScanResult, type Stage, type Widths } from '../logic/pose/scan';
+import { complete, linesOf, measure, PART_RU, PARTS, poseHint, SHOTS, STAGE_SAY, STAGES, Stillness, TILT_MAX, widthsOf, type Scan, type ScanResult, type Stage, type Widths } from '../logic/pose/scan';
 import { scanPair, type Measure } from '../logic/report';
 import { CameraBox, drawBody, drawRulers } from './CameraView';
 import { beep, hush, keepAwake, letSleep, speak, unlockAudio, unlockVoice, watchTilt } from './device';
-import { NumberInput, Sheet, useLock, useToast } from './kit';
+import { Body3D, bodyShape } from './Body';
+import { NumberInput, Sheet, useLock } from './kit';
 
-const HOLD_MS = 900;
-const SAY_MS = 6000;
+const SAY_MS = 5000;
 export const SCAN_NOTE = 'Камера может ошибиться на 2–3 см, а в свободной одежде и больше. Смотри на разницу между сканами за пару месяцев, а не на само число.';
 
 const cm = (n: number) => String(n).replace('.', ',');
-const empty = (): Record<Stage, Widths[]> => ({ open: [], down: [], side: [] });
+const empty = (): Record<Stage, Widths[]> => ({ open: [], side: [] });
 
 export function ScanRows({ measures, now }: { measures: Measure[]; now?: ScanResult }) {
   return (
@@ -26,7 +26,7 @@ export function ScanRows({ measures, now }: { measures: Measure[]; now?: ScanRes
         return (
           <div className="row between" key={k}>
             <span>{PART_RU[k]}</span>
-            <span className="num">
+            <span className="num nowrap">
               {p.was != null ? `${cm(p.was)} → ` : ''}
               {cm(p.now)} см
             </span>
@@ -37,8 +37,7 @@ export function ScanRows({ measures, now }: { measures: Measure[]; now?: ScanRes
   );
 }
 
-export function ScanSheet({ settings, measures, today, onClose }: { settings: Settings; measures: Measure[]; today: string; onClose: () => void }) {
-  const toast = useToast();
+export function ScanSheet({ settings, measures, today, onSaved, onClose }: { settings: Settings; measures: Measure[]; today: string; onSaved: () => void; onClose: () => void }) {
   const lock = useLock();
   const [height, setHeight] = useState<number | null>(settings.heightCm ?? null);
   const heightOk = height != null && height >= 120 && height <= 230;
@@ -47,17 +46,22 @@ export function ScanSheet({ settings, measures, today, onClose }: { settings: Se
   const [stage, setStage] = useState<Stage>('open');
   const [taken, setTaken] = useState(0);
   const [hint, setHint] = useState<string | null>(null);
-  const [res, setRes] = useState<ScanResult | null>(null);
+  const [res, setRes] = useState<Scan | null>(null);
   const [failed, setFailed] = useState(false);
 
   const canvas = useRef<HTMLCanvasElement>(null);
   const shots = useRef(empty());
-  const at = useRef<{ stage: number; okFrom: number; saidAt: number; done: boolean; begun: boolean }>({ stage: 0, okFrom: 0, saidAt: 0, done: false, begun: false });
+  const at = useRef({ stage: 0, saidAt: 0, done: false, begun: false });
+  const still = useRef(new Stillness());
   const tilt = useRef<number | null>(null);
   const offTilt = useRef<() => void>(() => {});
 
   useEffect(() => {
-    void cameraSaved().then(setSaved);
+    void cameraSaved().then((ok) => {
+      setSaved(ok);
+      // Пока человек читает, распознаватель уже просыпается: после «Начать» ждать не нужно.
+      if (ok) void openPose().catch(() => {});
+    });
     return () => {
       offTilt.current();
       letSleep();
@@ -67,7 +71,8 @@ export function ScanSheet({ settings, measures, today, onClose }: { settings: Se
 
   const reset = useCallback(() => {
     shots.current = empty();
-    at.current = { stage: 0, okFrom: 0, saidAt: 0, done: false, begun: false };
+    at.current = { stage: 0, saidAt: 0, done: false, begun: false };
+    still.current.reset();
     setStage('open');
     setTaken(0);
     setHint(null);
@@ -89,25 +94,18 @@ export function ScanSheet({ settings, measures, today, onClose }: { settings: Se
     drawBody(canvas.current, f, !bad);
     setHint(bad);
     if (bad || !f?.mask) {
-      a.okFrom = 0;
+      still.current.reset();
       if (bad && now - a.saidAt > SAY_MS) {
         a.saidAt = now;
         speak(bad);
       }
       return;
     }
-    if (!a.okFrom) {
-      a.okFrom = now;
-      if (!shots.current[st].length) {
-        a.saidAt = now;
-        speak('Замри.');
-      }
-    }
-    if (now - a.okFrom < HOLD_MS) return;
+    if (!still.current.step(f.points, now)) return;
     const w = widthsOf({ mask: f.mask, points: f.points, pitch }, st, height);
     if (!complete(w, st)) return;
     const { w: mw, h: mh } = f.mask;
-    drawRulers(canvas.current, Object.values(w).map(({ line: [p, q] }) => [p[0] / mw, p[1] / mh, q[0] / mw, q[1] / mh]));
+    drawRulers(canvas.current, linesOf(w).map(([p, q]) => [p[0] / mw, p[1] / mh, q[0] / mw, q[1] / mh]));
     const list = shots.current[st];
     list.push(w);
     setTaken(list.length);
@@ -115,7 +113,7 @@ export function ScanSheet({ settings, measures, today, onClose }: { settings: Se
     beep();
     if (a.stage < STAGES.length - 1) {
       a.stage++;
-      a.okFrom = 0;
+      still.current.reset();
       a.saidAt = now;
       setStage(STAGES[a.stage]);
       setTaken(0);
@@ -123,7 +121,7 @@ export function ScanSheet({ settings, measures, today, onClose }: { settings: Se
       return;
     }
     a.done = true;
-    const r = measure(shots.current);
+    const r = measure(shots.current, height);
     cam.stop();
     letSleep();
     setRes(r);
@@ -156,8 +154,7 @@ export function ScanSheet({ settings, measures, today, onClose }: { settings: Se
     // Скан и замер лентой за один день лежат в одной записи.
     const old = await db.measures.where('date').equals(today).last();
     await db.measures.put({ chest: null, arm: null, ...old, date: today, scan: res });
-    toast({ text: 'Записал скан' });
-    onClose();
+    onSaved();
   }
 
   const step = STAGES.indexOf(stage);
@@ -165,11 +162,13 @@ export function ScanSheet({ settings, measures, today, onClose }: { settings: Se
     <Sheet title="Скан камерой" onClose={onClose} full>
       {res ? (
         <>
+          <Body3D shape={bodyShape(res, { ...settings, heightCm: height })} label="Твоя фигура по скану" />
+          <p className="small center">Фигура собрана по твоим размерам. Её можно покрутить пальцем.</p>
           <div className="card">
             <ScanRows measures={measures.filter((m) => m.date !== today)} now={res} />
           </div>
           <p className="note">{SCAN_NOTE}</p>
-          <p className="small">Снимков нет: сохранятся только эти числа.</p>
+          <p className="small">Снимков нет: сохранятся только размеры.</p>
           <button className="btn primary big block" onClick={() => void lock(save)}>Сохранить</button>
           <button className="btn block" onClick={() => void begin()}>Измерить ещё раз</button>
         </>
@@ -192,7 +191,7 @@ export function ScanSheet({ settings, measures, today, onClose }: { settings: Se
             startOff={!heightOk}
             intro={
               <>
-                <p className="title">Три позы, полминуты — и пять размеров в сантиметрах</p>
+                <p className="title">Две позы, секунд десять — и твоя 3D-фигура с размерами</p>
                 <ul className="cues">
                   <li>Телефон стоит ровно, на высоте пояса, в 2–3 метрах</li>
                   <li>Облегающая одежда: свободная прибавит сантиметры</li>
@@ -212,7 +211,7 @@ export function ScanSheet({ settings, measures, today, onClose }: { settings: Se
             }
           >
             <div className="cam-count scan">
-              <span>Поза {step + 1} из 3</span>
+              <span>Поза {step + 1} из {STAGES.length}</span>
               <div className="cam-dots" aria-hidden="true">
                 {Array.from({ length: SHOTS }, (_, i) => (
                   <i key={i} className={i < taken ? 'on' : ''} />

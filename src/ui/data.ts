@@ -1,6 +1,7 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, type ActiveSession, type Settings } from '../db/db';
 import type { FoodEntry } from '../logic/protein';
+import type { OwnLog } from '../logic/own';
 import type { Place, Product } from '../logic/places';
 import type { Pain, PlanEvent, Profile, StrengthTest, Walk, WorkoutLog } from '../logic/program';
 import type { Measure } from '../logic/report';
@@ -13,6 +14,7 @@ export interface AppData {
   places: Place[];
   products: Product[];
   walks: Walk[];
+  own: OwnLog[];
   pains: Pain[];
   tests: StrengthTest[];
   measures: Measure[];
@@ -21,7 +23,7 @@ export interface AppData {
 
 export function useAppData(): AppData | undefined {
   return useLiveQuery(async () => {
-    const [settings, workouts, plans, foods, places, products, walks, pains, tests, measures, active] = await Promise.all([
+    const [settings, workouts, plans, foods, places, products, walks, own, pains, tests, measures, active] = await Promise.all([
       db.settings.get('me'),
       db.workouts.toArray(),
       db.plans.toArray(),
@@ -29,6 +31,7 @@ export function useAppData(): AppData | undefined {
       db.places.toArray(),
       db.products.toArray(),
       db.walks.toArray(),
+      db.own.toArray(),
       db.pains.toArray(),
       db.tests.orderBy('date').toArray(),
       db.measures.orderBy('date').toArray(),
@@ -42,6 +45,7 @@ export function useAppData(): AppData | undefined {
       places,
       products,
       walks,
+      own,
       pains,
       tests,
       measures,

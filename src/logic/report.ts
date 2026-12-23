@@ -1,8 +1,9 @@
 // Отчёт для Claude за последние 4 недели. Без имени и без лишнего.
 import { addDays, formatDay, formatShort, WEEKDAYS, type YMD } from './dates';
 import { HOME, HOME_CODES, exName, isHome, type ExId } from './exercises';
+import { ownLine, type OwnLog } from './own';
 import { averageProtein, proteinRange, type FoodEntry } from './protein';
-import { PART_RU, PARTS, type Part, type ScanResult } from './pose/scan';
+import { PART_RU, PARTS, type Part, type Scan } from './pose/scan';
 import type { Feel, Pain, ProgramState, StrengthTest, Walk, WorkoutLog } from './program';
 
 export const CLAUDE_REQUEST =
@@ -19,7 +20,7 @@ export interface Measure {
   chest?: number | null;
   arm?: number | null;
   /** Замер камерой: хранится отдельно, с лентой его не сравниваем */
-  scan?: ScanResult | null;
+  scan?: Scan | null;
 }
 
 const pair = (xs: (number | null | undefined)[]) => {
@@ -47,6 +48,7 @@ export interface ReportInput {
   workouts: WorkoutLog[];
   pains: Pain[];
   walks: Walk[];
+  own?: OwnLog[];
   foods: FoodEntry[];
   tests: StrengthTest[];
   measures: Measure[];
@@ -105,6 +107,11 @@ export function buildReport(r: ReportInput): string {
       ? `Болело: ${pains.map((p) => `${isHome(p.ex) ? p.ex : exName(p.ex)} (${formatShort(p.date)})`).join(', ')}.`
       : 'Болело: ничего не отмечено.',
   );
+  const own = (r.own ?? []).filter((o) => o.date >= from && o.date <= r.today).sort((a, b) => a.date.localeCompare(b.date) || a.ts - b.ts);
+  if (own.length) {
+    out.push('Сделано сверх плана:');
+    for (const d of new Set(own.map((o) => o.date))) out.push(`- ${formatDay(d)}: ${own.filter((o) => o.date === d).map(ownLine).join('; ')}`);
+  }
   const walks = r.walks.filter((w) => w.date >= from);
   out.push(`Прогулки: ${walks.filter((w) => w.kind === 'walk').length}, походы: ${walks.filter((w) => w.kind === 'hike').length}.`);
   out.push(

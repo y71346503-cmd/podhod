@@ -19,10 +19,12 @@ import {
 import { exLoad, type Load } from '../logic/muscles';
 import { ANIMS, SAMPLES, type AnimId } from '../logic/poses';
 import { bodyAt, cfgOf, type Body3, type P3 } from './body';
-import { Figure, makeBodyMat, setHot } from './figure';
+import { Figure, makeBodyMat, OwnBody, setHot } from './figure';
 import { loadAnatomy } from './load';
 import { buildProps, makeMats, paint, type Built, type Mats } from './props';
 import type { Anatomy } from './athlete';
+import type { Shape } from '../logic/future';
+import { SAME, Sculptor, type BodyMesh, type Girths } from './shape';
 
 const Y = new Vector3(0, 1, 0);
 const V3 = (p: P3) => new Vector3(p[0], p[1], p[2]);
@@ -135,6 +137,8 @@ interface View {
   hot: Load;
   /** Схема мышц: одна поза, спокойные цвета, без длинной тени */
   map: boolean;
+  /** Тело самого человека вместо атлета */
+  body: OwnLook | null;
   animate: boolean;
   back: boolean;
   thumb: boolean;
@@ -157,6 +161,9 @@ let renderer: WebGLRenderer;
 let scene: Scene;
 let camera: PerspectiveCamera;
 let rig: Figure;
+let anatomy: Anatomy;
+let own: OwnBody | null = null;
+let sculptor: Sculptor | null = null;
 let mats: Mats;
 let key: DirectionalLight;
 let rim: DirectionalLight;
@@ -210,6 +217,7 @@ function init(body: Anatomy): boolean {
   scene = new Scene();
   camera = new PerspectiveCamera(FOV, 1.5, 1, 2000);
   mats = makeMats();
+  anatomy = body;
   rig = new Figure(body, makeBodyMat());
   scene.add(rig.root);
 
@@ -350,6 +358,53 @@ function aim(info: Info, yaw: number, aspect: number) {
   camera.updateProjectionMatrix();
 }
 
+/** Тело человека и насколько в нём выросли мышцы: 0 — сейчас, 1 — весь прирост из build. */
+export interface OwnLook {
+  mesh: BodyMesh;
+  k: number;
+  part?: Focus;
+}
+/** Что показать крупно */
+export type Focus = 'all' | 'top' | 'legs';
+
+/** Вылепить тело по размерам. grow — прирост каждой мышцы при k = 1. Обхваты — в единицах скелета. */
+export function buildBody(shape: Shape = SAME, grow: Load = {}): { mesh: BodyMesh; now: Girths; then: Girths } | null {
+  if (!ready || failed) return null;
+  sculptor ??= new Sculptor(anatomy);
+  const b = bodyAt('stand', 0);
+  rig.pose(b, 'stand');
+  const mesh = sculptor.sculpt(rig.skin.out, b, shape, grow);
+  return { mesh, now: sculptor.girths(mesh, b), then: sculptor.girths(mesh, b, 1) };
+}
+
+/** Показать или спрятать тело человека вместо атлета. */
+function showOwn(look: OwnLook | null) {
+  if (look && !own) {
+    own = new OwnBody(anatomy);
+    scene.add(own.mesh);
+  }
+  if (own) own.mesh.visible = !!look;
+  rig.mesh.visible = !look;
+  if (look) own?.show(look.mesh, look.k);
+}
+
+/** Точки самого тела — чтобы в кадр попал и худой, и широкий человек. Крупно — только верх или только ноги. */
+const framed = new WeakMap<BodyMesh, Partial<Record<Focus, [Vector3, number][]>>>();
+function ownPts(m: BodyMesh, part: Focus): [Vector3, number][] {
+  const all = framed.get(m) ?? {};
+  framed.set(m, all);
+  let pts = all[part];
+  if (!pts) {
+    pts = [];
+    for (let i = 0; i < m.pos.length; i += 3 * 97) {
+      const y = m.pos[i + 1];
+      if (part === 'all' || (part === 'top' ? y > 47 : y < 50 && Math.abs(m.pos[i]) < (y < 10 ? 30 : 15))) pts.push([new Vector3(m.pos[i], y, m.pos[i + 2]), 1.6]);
+    }
+    all[part] = pts;
+  }
+  return pts;
+}
+
 function draw(v: View, now: number) {
   const anim = ANIMS[v.id];
   const peak = anim.mode === 'loop' ? 0 : 0.5;
@@ -360,12 +415,13 @@ function draw(v: View, now: number) {
   const b = bodyAt(v.id, phase);
   rig.pose(b, v.id);
   setHot(v.hot, v.map);
+  showOwn(v.body);
   for (const f of info.built.dyn) f(b);
   show(v.id, info);
   lightFrom(info, v.yaw);
   // На схеме мышц длинная тень только мешает.
   floor.visible = !v.map;
-  aim(v.thumb ? { ...info, pts: thumbPts(v.id, b, info.built) } : info, v.yaw, v.w / v.h);
+  aim(v.body ? { ...info, el: 0.06, pts: ownPts(v.body.mesh, v.body.part ?? 'all') } : v.thumb ? { ...info, pts: thumbPts(v.id, b, info.built) } : info, v.yaw, v.w / v.h);
   if (v.w > rw || v.h > rh) {
     rw = Math.max(rw, v.w);
     rh = Math.max(rh, v.h);
@@ -435,13 +491,14 @@ function kick() {
 
 if (import.meta.env.DEV) {
   // Осмотр при разработке: один кадр в любой фазе, с любой стороны, с приближением к точке.
-  (window as unknown as Record<string, unknown>).__shot = (id: AnimId, phase: number, yaw: number | null, w: number, h: number, o: { el?: number; at?: P3; zoom?: number; cam?: { pos: P3; at: P3; fov: number } } = {}) => {
+  (window as unknown as Record<string, unknown>).__shot = (id: AnimId, phase: number, yaw: number | null, w: number, h: number, o: { el?: number; at?: P3; zoom?: number; cam?: { pos: P3; at: P3; fov: number }; body?: OwnLook; hot?: Load; calm?: boolean } = {}) => {
     if (!ready) return null;
     const info = infoOf(id);
     applyTheme();
     const b = bodyAt(id, phase);
     rig.pose(b, id);
-    setHot(exLoad(id));
+    setHot(o.hot ?? exLoad(id), o.calm);
+    showOwn(o.body ?? null);
     for (const f of info.built.dyn) f(b);
     show(id, info);
     lightFrom(info, yaw ?? info.yaw);
@@ -484,6 +541,8 @@ export interface MountOpts {
   /** Схема: показать эти мышцы с нужной стороны (вид спереди и сзади) */
   hot?: Load;
   yaw?: number;
+  /** Тело самого человека вместо атлета */
+  body?: OwnLook;
   /** Движение в обратную сторону */
   back?: boolean;
   /** Двигаться по кругу; иначе пиковая поза */
@@ -496,12 +555,12 @@ export interface MountOpts {
 }
 
 /** Подключить canvas к общему рендеру (после open). null — 3D на этом устройстве недоступно. */
-export function mount(canvas: HTMLCanvasElement, o: MountOpts): { dispose(): void } | null {
+export function mount(canvas: HTMLCanvasElement, o: MountOpts): { dispose(): void; look(body: OwnLook): void } | null {
   if (!ready || failed) return null;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
   const info = infoOf(o.id);
-  const v: View = { canvas, ctx, id: o.id, hot: o.hot ?? exLoad(o.id), map: !!o.hot, animate: o.animate, back: !!o.back, thumb: !!o.thumb, yaw: o.yaw ?? info.yaw, t0: performance.now(), visible: true, w: 0, h: 0, dirty: true, resize: () => size(), onFail: o.onFail };
+  const v: View = { canvas, ctx, id: o.id, hot: o.hot ?? exLoad(o.id), map: !!o.hot, body: o.body ?? null, animate: o.animate, back: !!o.back, thumb: !!o.thumb, yaw: o.yaw ?? info.yaw, t0: performance.now(), visible: true, w: 0, h: 0, dirty: true, resize: () => size(), onFail: o.onFail };
   views.add(v);
 
   const size = () => {
@@ -574,6 +633,11 @@ export function mount(canvas: HTMLCanvasElement, o: MountOpts): { dispose(): voi
   kick();
 
   return {
+    look(body) {
+      v.body = body;
+      v.dirty = true;
+      kick();
+    },
     dispose() {
       views.delete(v);
       ro.disconnect();

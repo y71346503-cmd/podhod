@@ -288,7 +288,7 @@ hr {
 .seg {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: 1fr;
+  grid-auto-columns: minmax(min-content, 1fr);
   gap: 6px;
   background: var(--surface-2);
   padding: 4px;
@@ -298,6 +298,7 @@ hr {
 .seg button {
   appearance: none;
   min-width: 46px;
+  padding-inline: 4px;
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -1135,12 +1136,15 @@ ul.mistakes li::marker { color: var(--muted); }
   border-radius: 50%; font-size: calc(15px * var(--fs)); max-width: 42px; margin: 0 auto; width: 100%;
 }
 .month-day.on { background: var(--mm-main); color: #fff; font-weight: 650; }
+.month-day.own { font-weight: 650; }
+.month-day.own::before { content: ''; position: absolute; inset: 0; border-radius: 50%; background: var(--mm-main); opacity: 0.28; }
 .month-day.today { box-shadow: inset 0 0 0 2px var(--text); }
 .month-day.on.today { box-shadow: inset 0 0 0 2px var(--surface), 0 0 0 2px var(--mm-main); }
 .walk-dot { position: absolute; bottom: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--a-prop2); }
 .month-day.on .walk-dot { background: #fff; }
 .legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: -1px; margin-right: 4px; }
 .legend-dot.on { background: var(--mm-main); }
+.legend-dot.own { background: var(--mm-main); opacity: 0.35; }
 .legend-dot.walk { background: var(--a-prop2); width: 6px; height: 6px; vertical-align: 1px; }
 .icon-btn:disabled { opacity: 0.3; }
 
@@ -1254,3 +1258,65 @@ ul.mistakes li::marker { color: var(--muted); }
 .bottom-actions.stick { flex-direction: row; align-items: stretch; }
 .btn.two { flex-direction: column; gap: 0; padding: 8px 20px; }
 .btn.two span { font-size: calc(14px * var(--fs)); font-weight: 500; color: var(--muted); }
+
+/* ---------- Сделал сам ---------- */
+.own-pick { gap: 8px; }
+.btn.chip[aria-pressed='true'] { background: var(--text); color: var(--bg); border-color: var(--text); }
+.own-quick .btn { min-width: 0; padding-inline: 6px; }
+.list-item.own-row { flex-direction: row; align-items: center; gap: 10px; text-align: left; min-height: 48px; }
+.list-item.own-row svg { color: var(--muted); flex: none; }
+
+/* ---------- Твоё тело ---------- */
+.athlete.body3d { aspect-ratio: auto; height: clamp(230px, 42dvh, 440px); }
+.body-open { appearance: none; border: 0; padding: 0; background: none; width: 100%; border-radius: 16px; cursor: pointer; }
+.body-open .body3d { height: clamp(220px, 34dvh, 340px); }
+/* По бокам от фигуры пусто: там и стоят кнопки «крупнее». */
+.body-side { position: absolute; top: 16px; left: calc(var(--gutter) + 8px); display: flex; flex-direction: column; gap: 6px; }
+.body-side .btn { background: var(--surface); }
+.body-side .btn[aria-pressed='true'] { background: var(--text); }
+/* Фигура и ползунок остаются на виду, пока выбираешь упражнения ниже. */
+.body-top {
+  position: sticky;
+  top: -8px;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-inline: calc(var(--gutter) * -1);
+  padding: 8px var(--gutter) 6px;
+  background: var(--bg);
+}
+.slider {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.slider::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 4px;
+  background: linear-gradient(to right, var(--text) var(--at, 0%), var(--line) var(--at, 0%));
+}
+.slider::-moz-range-track { height: 8px; border-radius: 4px; background: var(--line); }
+.slider::-moz-range-progress { height: 8px; border-radius: 4px; background: var(--text); }
+.slider::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 30px;
+  height: 30px;
+  margin-top: -11px;
+  border-radius: 50%;
+  border: 3px solid var(--bg);
+  background: var(--text);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+}
+.slider::-moz-range-thumb { width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--bg); background: var(--text); }
+.nowrap { white-space: nowrap; }
+/* Телефон лежит на боку: прибитая фигура закрыла бы весь экран. */
+@media (max-height: 560px) {
+  .body-top { position: relative; top: 0; }
+}

@@ -5,6 +5,7 @@ import { db, type Settings } from '../db/db';
 import { addDays, diffDays, formatDay, formatShort, type LocalNow } from '../logic/dates';
 import { exArea, exName, HOME_CODES, isGym, type HomeCode, type SchemeId } from '../logic/exercises';
 import { topMuscles, workLoad } from '../logic/muscles';
+import { weekDone } from '../logic/own';
 import { checkPlanCode, type PlanCheck } from '../logic/planCode';
 import {
   deriveState,
@@ -13,7 +14,6 @@ import {
   isLightWeek,
   programWeek,
   retestDue,
-  weekProgress,
   type EntryLog,
   type Feel,
   type StrengthTest,
@@ -27,11 +27,14 @@ import { BackupNag } from './Backup';
 import { MonthCard } from './MonthCard';
 import type { AppData } from './data';
 import { profileOf } from './data';
+import { OwnCard } from './Own';
+import { DAY_OPTS } from './Today';
 import { copyText, Icon, NumberInput, Seg, Sheet, useLock, useToast } from './kit';
 import { CameraSet } from './CameraSet';
 import { keepAwake, letSleep, unlockAudio, unlockVoice } from './device';
 import { MuscleMap } from './MuscleMap';
 import { TestFields, type CameraTest, type TestValues } from './Onboarding';
+import { Body3D, BodySheet, bodyShape } from './Body';
 import { SCAN_NOTE, ScanRows, ScanSheet } from './ScanSheet';
 import { poseSupported } from '../camera/engine';
 
@@ -39,14 +42,14 @@ export const MEASURE_HINT = 'Меряй утром, в одном и том же
 
 const isHold = (e: EntryLog) => holdTarget(e.ex, e.step ?? 1) != null;
 
-type SheetKind = null | 'plan' | 'scan' | { test: StrengthTest | null } | { measure: Measure | null } | { edit: WorkoutLog };
+type SheetKind = null | 'plan' | 'scan' | 'body' | { test: StrengthTest | null } | { measure: Measure | null } | { edit: WorkoutLog };
 
 export function Progress({ data, settings, now, onSettings }: { data: AppData; settings: Settings; now: LocalNow; onSettings: () => void }) {
   const toast = useToast();
   const today = now.ymd;
   const profile = profileOf(settings);
   const state = useMemo(() => deriveState(profile, data.workouts, data.plans), [data.workouts, data.plans, settings]); // eslint-disable-line react-hooks/exhaustive-deps
-  const wp = weekProgress(settings.days, data.workouts, today);
+  const wp = weekDone(settings.days, data.workouts, data.own, today);
   const week = programWeek(settings.startDate, today, settings.pauses);
   const [sheet, setSheet] = useState<SheetKind>(null);
   const [showAll, setShowAll] = useState(false);
@@ -59,12 +62,15 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
   const nextTest = last ? addDays(last.date, 28) : null;
 
   const measures = data.measures;
-  const lastMeasure = measures[measures.length - 1];
   const taped = measures.some((m) => m.chest != null || m.arm != null);
-  const scanned = measures.some((m) => m.scan);
-  const measureDue = !lastMeasure || diffDays(lastMeasure.date, today) >= 28;
+  const lastScan = measures.filter((m) => m.scan).at(-1);
+  const scanDue = !lastScan || diffDays(lastScan.date, today) >= 28;
+  const lastTape = measures.filter((m) => m.chest != null || m.arm != null).at(-1);
+  const measureDue = !lastTape || diffDays(lastTape.date, today) >= 28;
 
   const week7 = data.workouts.filter((w) => w.date > addDays(today, -7) && w.date <= today).flatMap((w) => w.entries.filter((e) => e.sets.length));
+
+  const own7 = data.own.filter((o) => o.date > addDays(today, -7) && o.date <= today);
 
   const history = [...data.workouts].sort((a, b) => b.date.localeCompare(a.date) || b.ts - a.ts);
   const shown = showAll ? history : history.slice(0, 8);
@@ -83,6 +89,7 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
       workouts: data.workouts,
       pains: data.pains,
       walks: data.walks,
+      own: data.own,
       foods: data.foods,
       tests: data.tests,
       measures: data.measures,
@@ -107,21 +114,23 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
         </div>
         <p className="small">
           Неделя программы {week}
-          {isLightWeek(week) ? ', лёгкая' : ''}. Короткая и минимум тоже считаются.
+          {isLightWeek(week) ? ', лёгкая' : ''}. Короткая, минимум и своё тоже считаются.
         </p>
       </div>
 
       <BackupNag data={data} settings={settings} today={today} />
 
-      {week7.length > 0 && (
+      {week7.length + own7.length > 0 && Object.keys(workLoad(week7, own7)).length > 0 && (
         <div className="card">
           <h2>Мышцы за 7 дней</h2>
-          <MuscleMap load={workLoad(week7)} />
-          <p className="small">Больше всего: {topMuscles(week7).toLowerCase()}. Чем ярче, тем больше подходов.</p>
+          <MuscleMap load={workLoad(week7, own7)} />
+          <p className="small">Больше всего: {topMuscles(week7, 3, own7).toLowerCase()}. Чем ярче, тем больше подходов.</p>
         </div>
       )}
 
-      <MonthCard workouts={data.workouts} walks={data.walks} today={today} />
+      <MonthCard workouts={data.workouts} walks={data.walks} own={data.own} today={today} />
+
+      <OwnCard own={data.own} today={today} days={DAY_OPTS(today, settings.startDate)} />
 
       <div className="card">
         <div className="row between">
@@ -150,11 +159,40 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
       </div>
 
       <div className="card">
-        <h2>Замеры</h2>
+        <h2>Твоё тело</h2>
+        {lastScan?.scan ? (
+          <>
+            <button className="body-open" onClick={() => setSheet('body')} aria-label="Открыть фигуру и прогноз">
+              <Body3D still shape={bodyShape(lastScan.scan, settings)} label={`Твоя фигура, скан ${formatDay(lastScan.date)}`} />
+            </button>
+            <button className="btn block" onClick={() => setSheet('body')}>
+              Что изменят тренировки
+            </button>
+            <ScanRows measures={measures} />
+            <p className="small">{SCAN_NOTE}</p>
+          </>
+        ) : (
+          <>
+            <p className="small">
+              {poseSupported() ? 'Камера снимет размеры секунд за десять и соберёт 3D-фигуру. ' : ''}На фигуре видно, что изменится через месяцы разных упражнений.
+            </p>
+            <button className="btn block outline" onClick={() => setSheet('body')}>
+              Посмотреть на примере
+            </button>
+          </>
+        )}
+        {poseSupported() && (
+          <button className={`btn block nowrap${scanDue ? '' : ' outline'}`} onClick={() => setSheet('scan')}>
+            <Icon name="camera" size={22} /> {lastScan ? 'Сканировать заново' : 'Сканировать'}
+          </button>
+        )}
+      </div>
+
+      <div className="card">
+        <h2>Замеры лентой</h2>
         <p className="small">По желанию, раз в 4 недели. {MEASURE_HINT}</p>
         {taped && (
           <div className="stack">
-            {scanned && <p className="label">Лентой</p>}
             {(['chest', 'arm'] as const).map((k) => {
               const p = measurePair(measures, k);
               if (!p) return null;
@@ -170,21 +208,9 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
             })}
           </div>
         )}
-        {scanned && (
-          <>
-            <p className="label">Камерой</p>
-            <ScanRows measures={measures} />
-            <p className="small">{SCAN_NOTE}</p>
-          </>
-        )}
         <button className={`btn block${measureDue ? '' : ' outline'}`} onClick={() => setSheet({ measure: null })}>
-          Записать лентой
+          Записать
         </button>
-        {poseSupported() && (
-          <button className={`btn block nowrap${measureDue ? '' : ' outline'}`} onClick={() => setSheet('scan')}>
-            <Icon name="camera" size={22} /> Измерить камерой
-          </button>
-        )}
         <Fix rows={measures} onPick={(m) => setSheet({ measure: m })} />
       </div>
 
@@ -252,7 +278,8 @@ export function Progress({ data, settings, now, onSettings }: { data: AppData; s
       {sheet && typeof sheet === 'object' && 'measure' in sheet && (
         <MeasureSheet initial={sheet.measure} today={today} all={measures} onClose={() => setSheet(null)} />
       )}
-      {sheet === 'scan' && <ScanSheet settings={settings} measures={measures} today={today} onClose={() => setSheet(null)} />}
+      {sheet === 'scan' && <ScanSheet settings={settings} measures={measures} today={today} onSaved={() => setSheet('body')} onClose={() => setSheet(null)} />}
+      {sheet === 'body' && <BodySheet settings={settings} measures={measures} onScan={() => setSheet('scan')} onClose={() => setSheet(null)} />}
       {sheet === 'plan' && (
         <PlanSheet
           today={today}

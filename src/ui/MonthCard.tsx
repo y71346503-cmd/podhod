@@ -1,6 +1,7 @@
 // Календарь месяца: дни с тренировкой и прогулкой. Пропуски ничем не отмечаются.
 import { useState } from 'react';
 import type { YMD } from '../logic/dates';
+import { ownUnit, ownTotal, type OwnLog } from '../logic/own';
 import type { Walk, WorkoutLog } from '../logic/program';
 import { MONTHS_RU, monthGrid, plural, REPS, SETS, shiftMonth, totals, WORKOUTS } from '../logic/summary';
 import { Icon } from './kit';
@@ -13,12 +14,14 @@ function daysText(title: string, days: Set<YMD>, prefix: string): string {
   return xs.length ? `${title}: ${xs.join(', ')}.` : '';
 }
 
-export function MonthCard({ workouts, walks, today }: { workouts: WorkoutLog[]; walks: Walk[]; today: YMD }) {
+export function MonthCard({ workouts, walks, own, today }: { workouts: WorkoutLog[]; walks: Walk[]; own: OwnLog[]; today: YMD }) {
   const [ym, setYm] = useState<[number, number]>(() => [Number(today.slice(0, 4)), Number(today.slice(5, 7))]);
   const [y, m] = ym;
   const prefix = `${y}-${String(m).padStart(2, '0')}`;
   const trained = new Set(workouts.map((w) => w.date));
   const walked = new Set(walks.map((w) => w.date));
+  const self = new Set(own.map((o) => o.date));
+  const ownReps = own.filter((o) => o.date.startsWith(prefix) && ownUnit(o) === 'reps').reduce((s, o) => s + ownTotal(o), 0);
   const inMonth = workouts.filter((w) => w.date.startsWith(prefix));
   const t = totals(inMonth);
   const all = totals(workouts);
@@ -37,7 +40,7 @@ export function MonthCard({ workouts, walks, today }: { workouts: WorkoutLog[]; 
         </button>
       </div>
       <p className="sr-only">
-        {daysText('Тренировки', trained, prefix)} {daysText('Прогулки', walked, prefix)}
+        {daysText('Тренировки', trained, prefix)} {daysText('Сделал сам', self, prefix)} {daysText('Прогулки', walked, prefix)}
       </p>
       <div className="month" aria-hidden="true">
         {WD.map((d) => (
@@ -47,7 +50,7 @@ export function MonthCard({ workouts, walks, today }: { workouts: WorkoutLog[]; 
           d ? (
             <span
               key={d}
-              className={`month-day num${trained.has(d) ? ' on' : ''}${d === today ? ' today' : ''}`}
+              className={`month-day num${trained.has(d) ? ' on' : self.has(d) ? ' own' : ''}${d === today ? ' today' : ''}`}
             >
               {Number(d.slice(8))}
               {walked.has(d) && <i className="walk-dot" />}
@@ -59,12 +62,14 @@ export function MonthCard({ workouts, walks, today }: { workouts: WorkoutLog[]; 
       </div>
       <div className="row wrap small" style={{ gap: 14 }}>
         <span><i className="legend-dot on" /> тренировка</span>
+        {self.size > 0 && <span><i className="legend-dot own" /> своё</span>}
         <span><i className="legend-dot walk" /> прогулка</span>
       </div>
       <p className="small num">
         {t.workouts
           ? `За месяц: ${t.workouts} ${plural(t.workouts, WORKOUTS)}, ${t.sets} ${plural(t.sets, SETS)}, ${t.reps} ${plural(t.reps, REPS)}${t.minutes ? `, ${t.minutes} мин` : ''}.`
           : 'В этом месяце тренировок пока нет.'}
+        {ownReps ? ` Сам: ${ownReps} ${plural(ownReps, REPS)}.` : ''}
         {all.workouts > t.workouts ? ` Всего: ${all.workouts} ${plural(all.workouts, WORKOUTS)}.` : ''}
       </p>
     </div>

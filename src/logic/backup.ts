@@ -1,6 +1,7 @@
 // Копия данных в JSON и проверка перед восстановлением.
 import { GYM, HOME, HOME_CODES, type HomeCode } from './exercises';
-import { PARTS } from './pose/scan';
+import { OWN, type OwnId } from './own';
+import { LEVELS, PARTS } from './pose/scan';
 
 export const BACKUP_APP = 'podhod';
 export const TABLES = [
@@ -11,6 +12,7 @@ export const TABLES = [
   'places',
   'products',
   'walks',
+  'own',
   'pains',
   'tests',
   'measures',
@@ -36,6 +38,13 @@ const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinit
 const str = (x: unknown): x is string => typeof x === 'string';
 const optNum = (x: unknown) => x == null || num(x);
 const day = (x: unknown) => str(x) && /^\d{4}-\d{2}-\d{2}$/.test(x) && !Number.isNaN(Date.parse(x));
+/** Скан: пять размеров и, если есть, очертания для 3D-фигуры. */
+const scan = (x: unknown) => {
+  if (!isRow(x) || !PARTS.every((k) => num(x[k]) && (x[k] as number) > 0)) return false;
+  const b = x.body;
+  const levels = (v: unknown) => Array.isArray(v) && v.length === LEVELS.length && v.every((n) => num(n) && n > 0);
+  return b == null || (isRow(b) && num(b.h) && b.h > 0 && num(b.fore) && b.fore > 0 && levels(b.w) && levels(b.d));
+};
 const list = (x: unknown, ok: (r: Row) => boolean) => Array.isArray(x) && x.every((r) => isRow(r) && ok(r));
 const homeStep = (ex: unknown, step: unknown) =>
   str(ex) && ex in HOME && num(step) && Number.isInteger(step) && step >= 1 && step <= HOME[ex as HomeCode].steps.length;
@@ -71,9 +80,13 @@ const VALID: Record<TableName, (r: Row) => boolean> = {
     list(r.dishes, (d) => str(d.id) && str(d.name) && num(d.protein) && optNum(d.price)),
   products: (r) => str(r.id) && str(r.name) && num(r.protein) && optNum(r.price),
   walks: (r) => day(r.date) && (r.kind === 'walk' || r.kind === 'hike'),
+  own: (r) =>
+    day(r.date) && num(r.ts) && str(r.ex) && Object.hasOwn(OWN, r.ex as OwnId) &&
+    (r.name == null || str(r.name)) && (r.unit == null || r.unit === 'reps' || r.unit === 'sec' || r.unit === 'min') &&
+    Array.isArray(r.sets) && r.sets.length > 0 && r.sets.every(num),
   pains: (r) => day(r.date) && exId(r.ex),
   tests: (r) => day(r.date) && num(r.push) && num(r.squat) && num(r.plank) && optNum(r.pullups),
-  measures: (r) => day(r.date) && optNum(r.chest) && optNum(r.arm) && (r.scan == null || (isRow(r.scan) && PARTS.every((k) => num((r.scan as Row)[k])))),
+  measures: (r) => day(r.date) && optNum(r.chest) && optNum(r.arm) && (r.scan == null || scan(r.scan)),
   meta: (r) => str(r.key),
 };
 
@@ -85,6 +98,7 @@ const NAMES: Record<TableName, string> = {
   places: 'места',
   products: 'продукты',
   walks: 'прогулки',
+  own: 'своё',
   pains: 'отметки «Болит»',
   tests: 'тесты силы',
   measures: 'замеры',
