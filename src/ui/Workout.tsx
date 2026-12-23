@@ -277,6 +277,7 @@ export function Workout({ session }: { session: ActiveSession }) {
     let e = entries.find((x) => x.ex === item.ex);
     if (!e) {
       e = { ex: item.ex, sets: [], planned: item.sets };
+      if (item.eased) e.eased = true;
       if (isHome(item.ex)) e.step = item.step;
       entries.push(e);
     }

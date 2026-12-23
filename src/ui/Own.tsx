@@ -1,12 +1,18 @@
 // «Сделал сам»: отжимания 100, бег 20 минут — всё, что было без плана.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { poseSupported } from '../camera/engine';
 import { db } from '../db/db';
 import { addDays, formatDay, type YMD } from '../logic/dates';
 import { addOwn, amount, OWN, ownLine, ownName, ownOrder, ownStats, ownText, ownTotal, ownUnit, QUICK, sameOwn, UNIT_MAX, UNIT_RU, type OwnId, type OwnLog, type OwnUnit } from '../logic/own';
+import type { SchemeId } from '../logic/exercises';
 import { plural } from '../logic/summary';
+import { CameraSet } from './CameraSet';
+import { keepAwake, letSleep, unlockAudio, unlockVoice } from './device';
 import { Icon, NumberInput, Seg, Sheet, useLock, useToast } from './kit';
 
 const DAYS: [string, string, string] = ['день', 'дня', 'дней'];
+/** Что камера умеет считать. Турник, брусья и скакалку — нет. */
+const CAM: Partial<Record<OwnId, SchemeId>> = { push: 'pushFull', squat: 'squat', lunge: 'lungeBack', plank: 'plank' };
 const UNITS = (['reps', 'sec', 'min'] as OwnUnit[]).map((value) => ({ value, label: UNIT_RU[value] }));
 
 export function OwnSheet({ today, days, own, initial, onClose }: {
@@ -25,6 +31,12 @@ export function OwnSheet({ today, days, own, initial, onClose }: {
   const [other, setOther] = useState<OwnUnit>(initial?.unit ?? 'reps');
   const [n, setN] = useState<number | null>(initial ? ownTotal(initial) : null);
   const [order] = useState(() => ownOrder(own));
+  const [cam, setCam] = useState(false);
+  /** Что насчитала камера за последний подход */
+  const [counted, setCounted] = useState<number | null>(null);
+  useEffect(() => {
+    if (cam) return () => letSleep();
+  }, [cam]);
 
   const pick = ex && { ex, ...(ex === 'other' ? { name: name.trim(), unit: other } : {}) };
   const unit = pick ? ownUnit(pick) : 'reps';
@@ -35,6 +47,7 @@ export function OwnSheet({ today, days, own, initial, onClose }: {
   function choose(id: OwnId) {
     // Сто повторов — это не сто минут: при смене единицы число начинаем заново.
     if (!initial && (ex == null || ownUnit({ ex: id, unit: other }) !== unit)) setN(null);
+    if (id !== ex) setCounted(null);
     setEx(id);
   }
 
@@ -61,6 +74,27 @@ export function OwnSheet({ today, days, own, initial, onClose }: {
     onClose();
   }
 
+  // За вчера камера уже ничего не посчитает.
+  const scheme = ex && !initial && date === today && poseSupported() ? CAM[ex] : undefined;
+  if (cam && ex && scheme)
+    return (
+      <Sheet full title="Подход с камерой" onClose={() => setCam(false)}>
+        <CameraSet
+          id={scheme}
+          name={OWN[ex].name}
+          target={null}
+          perSide={false}
+          onCancel={() => setCam(false)}
+          onDone={({ n: got }) => {
+            // Подходы складываются: отдохнул, снова включил камеру — и число растёт.
+            setN((v) => Math.min(max, (v ?? 0) + got));
+            setCounted(got);
+            setCam(false);
+          }}
+        />
+      </Sheet>
+    );
+
   return (
     <Sheet title={initial ? formatDay(initial.date) : 'Что сделал сам'} onClose={onClose}>
       {!initial && days.length > 1 && <Seg value={date} label="Когда" onChange={setDate} options={days} />}
@@ -86,6 +120,7 @@ export function OwnSheet({ today, days, own, initial, onClose }: {
             <label htmlFor="own-n">{unit === 'reps' ? 'Сколько всего раз' : unit === 'sec' ? 'Сколько секунд' : 'Сколько минут'}</label>
             <NumberInput id="own-n" big max={max} value={n} onChange={setN} placeholder="0" />
           </div>
+          {counted != null && <p className="note">Камера насчитала {amount(counted, unit)}. Если ошиблась, поправь.</p>}
           <div className="row own-quick">
             {QUICK[unit].map((q) => (
               <button key={q} type="button" className="btn grow" onClick={() => setN((v) => Math.min(max, (v ?? 0) + q))}>
@@ -93,6 +128,20 @@ export function OwnSheet({ today, days, own, initial, onClose }: {
               </button>
             ))}
           </div>
+          {scheme && (
+            <button
+              type="button"
+              className="btn block nowrap"
+              onClick={() => {
+                unlockAudio();
+                unlockVoice();
+                void keepAwake();
+                setCam(true);
+              }}
+            >
+              <Icon name="camera" size={22} /> {counted == null ? 'Считать камерой' : 'Ещё подход с камерой'}
+            </button>
+          )}
           {old && <p className="small">За этот день уже есть {ownText(old)}. Станет {amount(ownTotal(old) + (n ?? 0), unit)}.</p>}
         </>
       )}
@@ -102,7 +151,7 @@ export function OwnSheet({ today, days, own, initial, onClose }: {
       {initial ? (
         <button className="btn quiet" onClick={() => void lock(remove)}>Удалить</button>
       ) : (
-        <p className="small">Идёт в календарь, в неделю и на карту мышц. План от этого не меняется.</p>
+        <p className="small">Идёт в календарь, в неделю и на карту мышц. Если сделал много, тренировка сегодня и завтра побережёт эти мышцы.</p>
       )}
     </Sheet>
   );

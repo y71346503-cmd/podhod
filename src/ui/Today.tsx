@@ -5,7 +5,7 @@ import { addDays, formatDay, formatShort, isoWeekday, WEEKDAYS_FULL, type LocalN
 import { setsLine } from '../logic/summary';
 import { exArea, exName, exScheme, HOME, isHome, type ExId } from '../logic/exercises';
 import { topMuscles, workLoad } from '../logic/muscles';
-import { weekDone, type OwnLog } from '../logic/own';
+import { ownNote, weekDone, type OwnLog } from '../logic/own';
 import { GYM_INFO } from '../logic/places';
 import {
   buildPlan,
@@ -15,6 +15,7 @@ import {
   painUntil,
   programWeek,
   stepsOn,
+  type DayPlan,
   type Version,
   type Walk,
 } from '../logic/program';
@@ -72,6 +73,7 @@ function WalkSheet({ today, startDate, walks, onClose }: { today: YMD; startDate
     </Sheet>
   );
 }
+const NONE: OwnLog[] = [];
 const WALK_RU: Record<Walk['kind'], string> = { walk: 'прогулка', hike: 'поход' };
 
 export function Today({ data, settings, now, onSettings }: { data: AppData; settings: Settings; now: LocalNow; onSettings: () => void }) {
@@ -90,13 +92,16 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
   const [walkOpen, setWalkOpen] = useState(false);
   const [ownOpen, setOwnOpen] = useState<OwnLog | 'new' | null>(null);
   const [info, setInfo] = useState<{ ex: ExId; step: number } | null>(null);
+  /** Человек решил: всё равно по плану, хотя мышцы уже поработали. */
+  const [asPlanned, setAsPlanned] = useState(false);
+  const own = asPlanned ? NONE : data.own;
 
   const plan = useMemo(
     () =>
       energy
-        ? buildPlan({ profile, state, workouts: data.workouts, pains: data.pains, walks: data.walks, date: today, version: energy })
+        ? buildPlan({ profile, state, workouts: data.workouts, pains: data.pains, walks: data.walks, own, date: today, version: energy })
         : null,
-    [energy, state, data.workouts, data.pains, data.walks, today], // eslint-disable-line react-hooks/exhaustive-deps
+    [energy, state, data.workouts, data.pains, data.walks, own, today], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   const todays = data.workouts.filter((w) => w.date === today);
@@ -110,17 +115,35 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
   const resting = data.workouts.filter((w) => w.date === addDays(today, -1) && w.version === 'full').flatMap((w) => w.entries.filter((e) => e.sets.length));
   const canTrain = status.kind === 'train' || (status.kind === 'rest' && makeUp);
   // Пока силы не выбраны, показываем, что поработает на полной тренировке.
-  const ahead = useMemo(
+  const full = useMemo(
     () =>
       canTrain && !energy
-        ? buildPlan({ profile, state, workouts: data.workouts, pains: data.pains, walks: data.walks, date: today, version: 'full' }).items.map((i) => ({
-            ex: i.ex,
-            step: i.step,
-            sets: Array.from({ length: i.sets }, () => ({ reps: i.target })),
-          }))
-        : [],
-    [canTrain, energy, state, data.workouts, data.pains, data.walks, today], // eslint-disable-line react-hooks/exhaustive-deps
+        ? buildPlan({ profile, state, workouts: data.workouts, pains: data.pains, walks: data.walks, own, date: today, version: 'full' })
+        : null,
+    [canTrain, energy, state, data.workouts, data.pains, data.walks, own, today], // eslint-disable-line react-hooks/exhaustive-deps
   );
+
+  const ahead = (full?.items ?? []).map((i) => ({ ex: i.ex, step: i.step, sets: Array.from({ length: i.sets }, () => ({ reps: i.target })) }));
+  const spared = (p: DayPlan) => {
+    const text = ownNote(p, today);
+    return (
+      text && (
+        <div className="note">
+          <p>{text}</p>
+          <button
+            className="btn ghost"
+            style={{ paddingLeft: 0 }}
+            onClick={() => {
+              setAsPlanned(true);
+              toast({ text: 'Вернул всё по плану', action: { label: 'Отменить', run: () => setAsPlanned(false) } });
+            }}
+          >
+            Всё равно по плану
+          </button>
+        </div>
+      )
+    );
+  };
 
   async function sickOn() {
     await updateSettings({ pauses: [...settings.pauses, { from: today }] });
@@ -227,11 +250,12 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
             </div>
           </div>
 
-          {!plan && ahead.length > 0 && (
+          {!plan && full && ahead.length > 0 && (
             <div className="card">
               <h2>Сегодня в работе</h2>
               <MuscleMap load={workLoad(ahead)} />
               <p className="small center">{topMuscles(ahead, 4)}</p>
+              {spared(full)}
             </div>
           )}
 
@@ -244,6 +268,7 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
               {plan.light && <p className="note">Лёгкая неделя: подходов вдвое меньше. Восстанавливаемся.</p>}
               {plan.brk === 1 && <p className="note">Был перерыв — сегодня на подход меньше.</p>}
               {plan.brk === 2 && <p className="note">Был долгий перерыв — сегодня на ступень легче и на подход меньше.</p>}
+              {spared(plan)}
               {plan.firstGym && <p className="note"><strong>Первый раз в зале:</strong> попроси тренера показать технику.</p>}
               {plan.gym && (
                 <p className="small">
@@ -277,7 +302,7 @@ export function Today({ data, settings, now, onSettings }: { data: AppData; sett
                   </button>
                 ))}
               </div>
-              {plan.removed.map((r) => {
+              {plan.removed.filter((r) => r.reason !== 'own').map((r) => {
                 const pain = data.pains.find((p) => p.ex === r.ex && painUntil(p) >= today);
                 return (
                   <p className="small" key={r.ex}>

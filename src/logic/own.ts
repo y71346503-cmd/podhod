@@ -1,7 +1,9 @@
 // Своё: то, что человек сделал сам, без плана. «Отжимания 100», «бег 20 минут».
-// Программу это не трогает: ступени и подходы растут только по полным тренировкам.
+// Ступени от этого не растут: они растут только по полным тренировкам. Но если своего было много,
+// план сегодня и завтра бережёт те же мышцы.
 import { addDays, mondayOf, type YMD } from './dates';
-import type { WorkoutLog } from './program';
+import { exArea, HOME_CODES, type ExId, type HomeCode } from './exercises';
+import type { DayPlan, WorkoutLog } from './program';
 import type { MuscleId } from './technique';
 
 export type OwnUnit = 'reps' | 'sec' | 'min';
@@ -24,22 +26,24 @@ interface OwnDef {
   unit: OwnUnit;
   main: MuscleId[];
   also: MuscleId[];
+  /** Какие упражнения плана нагружает то же самое и насколько: 1 — так же, 0,5 — вполовину */
+  hits: Partial<Record<HomeCode, number>>;
 }
 
 export const OWN: Record<OwnId, OwnDef> = {
-  push: { name: 'Отжимания', unit: 'reps', main: ['chest', 'triceps'], also: ['frontDelt', 'abs'] },
-  squat: { name: 'Приседания', unit: 'reps', main: ['quads', 'glutes'], also: ['hamstrings', 'lowerBack'] },
-  pullup: { name: 'Подтягивания', unit: 'reps', main: ['lats', 'biceps'], also: ['rearDelt', 'forearms', 'traps'] },
-  abs: { name: 'Пресс', unit: 'reps', main: ['abs'], also: ['obliques'] },
-  plank: { name: 'Планка', unit: 'sec', main: ['abs'], also: ['obliques', 'lowerBack'] },
-  lunge: { name: 'Выпады', unit: 'reps', main: ['quads', 'glutes'], also: ['hamstrings'] },
-  dips: { name: 'Брусья', unit: 'reps', main: ['triceps', 'chest'], also: ['frontDelt'] },
-  burpee: { name: 'Бёрпи', unit: 'reps', main: ['quads', 'chest'], also: ['triceps', 'glutes', 'abs'] },
-  rope: { name: 'Скакалка', unit: 'reps', main: ['calves'], also: ['quads', 'forearms'] },
-  run: { name: 'Бег', unit: 'min', main: ['quads', 'calves'], also: ['hamstrings', 'glutes'] },
-  bike: { name: 'Велосипед', unit: 'min', main: ['quads'], also: ['glutes', 'calves'] },
-  swim: { name: 'Плавание', unit: 'min', main: ['lats'], also: ['frontDelt', 'triceps', 'abs'] },
-  other: { name: 'Другое', unit: 'reps', main: [], also: [] },
+  push: { name: 'Отжимания', unit: 'reps', main: ['chest', 'triceps'], also: ['frontDelt', 'abs'], hits: { push: 1, shoulders: 0.5 } },
+  squat: { name: 'Приседания', unit: 'reps', main: ['quads', 'glutes'], also: ['hamstrings', 'lowerBack'], hits: { legs: 1 } },
+  pullup: { name: 'Подтягивания', unit: 'reps', main: ['lats', 'biceps'], also: ['rearDelt', 'forearms', 'traps'], hits: { pull: 1 } },
+  abs: { name: 'Пресс', unit: 'reps', main: ['abs'], also: ['obliques'], hits: { core: 1 } },
+  plank: { name: 'Планка', unit: 'sec', main: ['abs'], also: ['obliques', 'lowerBack'], hits: { core: 1 } },
+  lunge: { name: 'Выпады', unit: 'reps', main: ['quads', 'glutes'], also: ['hamstrings'], hits: { legs: 1 } },
+  dips: { name: 'Брусья', unit: 'reps', main: ['triceps', 'chest'], also: ['frontDelt'], hits: { push: 1, shoulders: 0.5 } },
+  burpee: { name: 'Бёрпи', unit: 'reps', main: ['quads', 'chest'], also: ['triceps', 'glutes', 'abs'], hits: { legs: 1, push: 0.5 } },
+  rope: { name: 'Скакалка', unit: 'reps', main: ['calves'], also: ['quads', 'forearms'], hits: { legs: 0.5 } },
+  run: { name: 'Бег', unit: 'min', main: ['quads', 'calves'], also: ['hamstrings', 'glutes'], hits: { legs: 0.5 } },
+  bike: { name: 'Велосипед', unit: 'min', main: ['quads'], also: ['glutes', 'calves'], hits: { legs: 0.5 } },
+  swim: { name: 'Плавание', unit: 'min', main: ['lats'], also: ['frontDelt', 'triceps', 'abs'], hits: { pull: 0.5, shoulders: 0.5 } },
+  other: { name: 'Другое', unit: 'reps', main: [], also: [], hits: {} },
 };
 export const OWN_IDS = Object.keys(OWN) as OwnId[];
 export const UNIT_RU: Record<OwnUnit, string> = { reps: 'Повторы', sec: 'Секунды', min: 'Минуты' };
@@ -70,10 +74,48 @@ export function addOwn(all: OwnLog[], x: Omit<OwnLog, 'id' | 'sets'> & { n: numb
   return old ? { ...old, sets: [...old.sets, n] } : { ...rest, sets: [n] };
 }
 
-/** Сколько это в обычных подходах — только для карты мышц. */
+/** Сколько это в обычных подходах: для карты мышц и чтобы план знал, что уже поработало. */
 export function ownSets(o: OwnLog): number {
   const per = { reps: o.ex === 'rope' ? 100 : 15, sec: 40, min: 10 }[ownUnit(o)];
   return Math.min(10, sum(o.sets.map((n) => Math.max(1, Math.round(n / per)))));
+}
+
+export interface OwnHit {
+  /** Сколько обычных подходов уже получили эти мышцы сегодня и вчера */
+  n: number;
+  /** Какие записи это сделали */
+  by: OwnLog[];
+}
+/** Что из своего за сегодня и вчера нагрузило мышцы каждого упражнения плана. */
+export function ownHits(own: OwnLog[], date: YMD): Partial<Record<HomeCode, OwnHit>> {
+  const y = addDays(date, -1);
+  const out: Partial<Record<HomeCode, OwnHit>> = {};
+  for (const o of own) {
+    if (o.date !== date && o.date !== y) continue;
+    for (const c of HOME_CODES) {
+      const k = OWN[o.ex].hits[c];
+      if (!k) continue;
+      const h = (out[c] ??= { n: 0, by: [] });
+      h.n += ownSets(o) * k;
+      h.by.push(o);
+    }
+  }
+  return out;
+}
+
+/** «Вчера сам: отжимания 100. Поэтому сегодня без: грудь. На подход меньше: плечи.» null — план обычный. */
+export function ownNote(plan: Pick<DayPlan, 'own' | 'removed' | 'items'>, today: YMD): string | null {
+  if (!plan.own.length) return null;
+  const areas = (ids: ExId[]) => [...new Set(ids.map((id) => exArea(id).toLowerCase()))].join(', ');
+  const did = (title: string, xs: OwnLog[]) => (xs.length ? [`${title}: ${xs.map((o) => `${ownName(o).toLowerCase()} ${amount(ownTotal(o), ownUnit(o))}`).join(', ')}.`] : []);
+  const off = areas(plan.removed.filter((r) => r.reason === 'own').map((r) => r.ex));
+  const less = areas(plan.items.filter((i) => i.eased).map((i) => i.ex));
+  return [
+    ...did('Вчера сам', plan.own.filter((o) => o.date !== today)),
+    ...did('Сегодня сам', plan.own.filter((o) => o.date === today)),
+    ...(off ? [`Даём отдых: ${off}.`] : []),
+    ...(less ? [`На подход меньше: ${less}.`] : []),
+  ].join(' ');
 }
 
 /**

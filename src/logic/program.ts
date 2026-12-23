@@ -16,6 +16,7 @@ import {
   type GymId,
   type HomeCode,
 } from './exercises';
+import { ownHits, type OwnLog } from './own';
 
 export type Feel = 'easy' | 'ok' | 'hard';
 export type Version = 'full' | 'short' | 'min';
@@ -33,6 +34,8 @@ export interface EntryLog {
   sets: SetLog[];
   /** Сколько подходов было в плане */
   planned?: number;
+  /** Мышцы устали от своего, подход был убран: по такому дню ступень не меняем */
+  eased?: boolean;
 }
 
 export interface WorkoutLog {
@@ -117,6 +120,10 @@ export const REPS_MAX = 15;
 export const MAX_SETS = 4;
 export const REST_SEC = 90;
 export const PAIN_DAYS = 7;
+/** Столько обычных подходов своего за сегодня и вчера — и упражнение отдыхает (60 отжиманий) */
+export const OWN_REST = 4;
+/** А после стольких — на подход меньше (30 отжиманий) */
+export const OWN_EASE = 2;
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(Math.max(n, lo), hi);
 
@@ -357,7 +364,7 @@ export function deriveState(
         const kg = lastKg(e.sets);
         if (isGym(e.ex) && kg != null) s.kg = kg;
         const planned = e.planned ?? plannedSetsFor(s.sets, week, brk);
-        if (!light) s = evaluate(s, e.ex, e.sets, planned, profile.hasBar);
+        if (!light && !e.eased) s = evaluate(s, e.ex, e.sets, planned, profile.hasBar);
         st = { ...st, [e.ex]: s };
       }
     }
@@ -378,6 +385,8 @@ export interface PlanItem {
   kg?: number | null;
   kgMax?: number;
   changed: 'step' | 'sets' | null;
+  /** На подход меньше: эти мышцы уже поработали */
+  eased?: boolean;
 }
 
 export interface DayPlan {
@@ -389,7 +398,9 @@ export interface DayPlan {
   firstGym: boolean;
   warmup: boolean;
   items: PlanItem[];
-  removed: { ex: ExId; reason: 'pain' | 'hike' }[];
+  removed: { ex: ExId; reason: 'pain' | 'hike' | 'own' }[];
+  /** Своё, из-за которого план стал легче */
+  own: OwnLog[];
 }
 
 export function activePains(pains: Pain[], date: YMD): ExId[] {
@@ -436,6 +447,8 @@ export function buildPlan(inp: {
   workouts: WorkoutLog[];
   pains: Pain[];
   walks: Walk[];
+  /** Сделанное сверх плана */
+  own?: OwnLog[];
   date: YMD;
   version: Version;
 }): DayPlan {
@@ -457,6 +470,13 @@ export function buildPlan(inp: {
 
   const removed: DayPlan['removed'] = [];
   const pained = activePains(inp.pains, date);
+  const hits = ownHits(inp.own ?? [], date);
+  const hitOf = (id: ExId) => hits[isGym(id) ? GYM[id].code : id];
+  const because = new Set<OwnLog>();
+  // Дважды подряд упражнение из-за своего не убираем: иначе у того, кто отжимается каждый день, оно не росло бы никогда.
+  const prevSame = workouts
+    .filter((w) => w.version === 'full' && w.gym === gym && w.date < date)
+    .reduce<WorkoutLog | null>((a, w) => (!a || w.date > a.date || (w.date === a.date && w.ts > a.ts) ? w : a), null);
   const hikeYesterday = inp.walks.some((w) => w.kind === 'hike' && w.date === addDays(date, -1));
   ids = ids.filter((id) => {
     if (pained.includes(id)) {
@@ -467,6 +487,12 @@ export function buildPlan(inp: {
       removed.push({ ex: id, reason: 'hike' });
       return false;
     }
+    const hit = hitOf(id);
+    if (hit && hit.n >= OWN_REST && (!prevSame || prevSame.entries.some((e) => e.ex === id))) {
+      removed.push({ ex: id, reason: 'own' });
+      hit.by.forEach((o) => because.add(o));
+      return false;
+    }
     return true;
   });
 
@@ -475,6 +501,12 @@ export function buildPlan(inp: {
     const { s, changed } = transition(prev, id, { week, hasBar: profile.hasBar });
     let sets = 1;
     if (version === 'full') sets = plannedSetsFor(s.sets, week, brk);
+    const hit = hitOf(id);
+    const eased = !!hit && hit.n >= OWN_EASE && sets > 1;
+    if (eased) {
+      sets -= 1;
+      hit.by.forEach((o) => because.add(o));
+    }
     const hold = holdTarget(id, s.step);
     const item: PlanItem = {
       ex: id,
@@ -484,6 +516,7 @@ export function buildPlan(inp: {
       hold: hold != null,
       changed,
     };
+    if (eased) item.eased = true;
     if (isGym(id)) {
       item.kg = s.kg ?? null;
       if (changed === 'step' && prev.kg != null && prev.pend > 0) item.kgMax = gymUpLimit(prev.kg);
@@ -501,6 +534,7 @@ export function buildPlan(inp: {
     warmup: version === 'full',
     items,
     removed,
+    own: [...because].sort((a, b) => a.date.localeCompare(b.date) || a.ts - b.ts),
   };
 }
 

@@ -1,6 +1,7 @@
 // Прогон правил на полутора сотнях случайных «жизней»: пропуски, болезнь, боль, походы, зал, план от Claude.
 import { describe, expect, it } from 'vitest';
 import { addDays, isoWeekday, type YMD } from './dates';
+import { OWN_IDS, type OwnLog } from './own';
 import { HOME_CODES, isGym, isHome, maxStep, type HomeCode } from './exercises';
 import {
   activePains,
@@ -52,6 +53,11 @@ function life(seed: number) {
   const workouts: WorkoutLog[] = [];
   const pains: Pain[] = [];
   const walks: Walk[] = [];
+  // Своё — со своими случайными числами. Кто-то отжимается по сотне каждый день, кто-то никогда.
+  const r2 = rng(seed + 1_000_000);
+  const own: OwnLog[] = [];
+  const daily = r2() < 0.2;
+  const often = r2() * 0.5;
   const plans: PlanEvent[] = [];
   const pauses: Pause[] = profile.pauses;
   let ts = 1;
@@ -63,6 +69,8 @@ function life(seed: number) {
     if (open && r() < 0.25) open.to = today;
     else if (!open && r() < 0.01) pauses.push({ from: today });
     const sick = pauses.some((p) => !p.to);
+    if (daily) own.push({ date: today, ts: ts++, ex: 'push', sets: [100] });
+    if (r2() < often) own.push({ date: today, ts: ts++, ex: OWN_IDS[Math.floor(r2() * OWN_IDS.length)], sets: [1 + Math.floor(r2() * 120)] });
     if (r() < 0.03) walks.push({ date: today, kind: 'hike' });
     if (r() < 0.004) d += int(8, 25); // уехал, тренировок нет
 
@@ -81,7 +89,7 @@ function life(seed: number) {
 
     const version: Version = r() < 0.75 ? 'full' : pick<Version>(['short', 'min']);
     const state = deriveState(profile, workouts, plans);
-    const plan = buildPlan({ profile, state, workouts, pains, walks, date: today, version });
+    const plan = buildPlan({ profile, state, workouts, pains, walks, own, date: today, version });
     const where = `жизнь ${seed}, ${today}, ${version}`;
 
     // --- то, что человек видит ---
@@ -92,6 +100,7 @@ function life(seed: number) {
       expect(hurt, at).not.toContain(it.ex);
       expect(Number.isInteger(it.sets) && it.sets >= 1 && it.sets <= 4, at).toBe(true);
       if (version !== 'full') expect(it.sets, at).toBe(1);
+      if (it.eased) expect(plan.own.length, at).toBeGreaterThan(0);
       if (isHome(it.ex)) {
         expect(it.step, at).toBeGreaterThanOrEqual(1);
         expect(it.step, at).toBeLessThanOrEqual(maxStep(it.ex, hasBar));
@@ -105,7 +114,7 @@ function life(seed: number) {
         const stepMoved = isHome(it.ex) ? it.step !== prev.step : it.kg !== (prev.kg ?? null);
         if (stepMoved) expect(it.changed, at).toBe('step');
         if (isHome(it.ex)) expect(Math.abs(it.step - prev.step), at).toBeLessThanOrEqual(1);
-        if (version === 'full' && !plan.light && plan.brk === 0) {
+        if (version === 'full' && !plan.light && plan.brk === 0 && !it.eased) {
           const setsMoved = it.sets !== prev.sets;
           expect(stepMoved && setsMoved, at).toBe(false);
           expect(Math.abs(it.sets - prev.sets), at).toBeLessThanOrEqual(1);
@@ -124,6 +133,11 @@ function life(seed: number) {
       }
     }
     if (version === 'full' && plan.gym) expect(plan.week, where).toBeGreaterThanOrEqual(5);
+    // Из-за своего упражнение не пропадает из полной тренировки дважды подряд.
+    if (version === 'full') {
+      const last = workouts.filter((w) => w.version === 'full' && w.gym === plan.gym).at(-1);
+      for (const x of plan.removed) if (x.reason === 'own' && last) expect(last.entries.map((e) => e.ex), where).toContain(x.ex);
+    }
     expect(plan.light, where).toBe(version === 'full' && isLightWeek(plan.week));
 
     // --- тренировка ---
@@ -140,6 +154,7 @@ function life(seed: number) {
         ex: it.ex,
         ...(isHome(it.ex) ? { step: it.step } : {}),
         planned: it.sets,
+        ...(it.eased ? { eased: true } : {}),
         sets: Array.from({ length: n }, () => {
           const lucky = r() < 0.3 + strength * 0.6;
           const reps = it.hold ? (lucky ? it.target : int(1, it.target)) : lucky ? int(it.target, 15) : int(3, 12);

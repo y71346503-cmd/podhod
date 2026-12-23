@@ -8,7 +8,7 @@ import { Today } from './ui/Today';
 import { finishSession, Workout } from './ui/Workout';
 import { isStale } from './logic/session';
 import { useAppData } from './ui/data';
-import { useYerevan } from './ui/device';
+import { setVoice, useYerevan } from './ui/device';
 
 type Tab = 'today' | 'eat' | 'progress';
 const TABS: { id: Tab; label: string; icon: 'today' | 'eat' | 'progress' }[] = [
@@ -29,6 +29,10 @@ export function App() {
   useEffect(() => {
     if (active && stale) void finishSession(active);
   }, [active, stale]);
+
+  // Выключил голос — молчит везде: и в тренировке, и в тесте с камерой, и в скане.
+  const voice = data?.settings?.voice !== false;
+  useEffect(() => setVoice(voice), [voice]);
 
   useEffect(() => {
     window.scrollTo(0, 0);
